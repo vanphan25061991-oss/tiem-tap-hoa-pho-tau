@@ -1,0 +1,2527 @@
+import {
+  CATEGORIES,
+  CREATOR_OPTIONS,
+  CUSTOMERS,
+  DAY1_STARTER_IDS,
+  ITEM_MAP,
+  ITEMS,
+  LEVELS,
+  LICENSE_EXAMS,
+  ORDER_TEMPLATES,
+  PET_CARE_QUIZZES,
+  PETS,
+  ROBOT_TRAINING_SENTENCES,
+  ROBOTS,
+  SCRATCH_PRIZES,
+  STAGES,
+  generatePriceOptions,
+  qtyToChinese,
+} from './data.js';
+import { renderAvatar, renderCat, renderCustomer, renderItemIcon, renderVendor } from './svg.js';
+import { sound } from './audio.js';
+import { api } from './api.js';
+
+const LOCAL_KEY = 'pho_tau_lam_giau_v1';
+
+// ---------- Default State ----------
+function createDefaultState() {
+  return {
+    created: false,
+    onboardDone: false,
+    shopName: '',
+    level: 'zero',
+    day: 1,
+    phase: 'morning', // 'morning' | 'afternoon'
+    money: 0,
+    rep: 0,
+    stars: 3.0,
+    stage: 1, // 1 = 小卖部, 2 = 便利店, 3 = 大超市, 4 = 唐人街总店
+    guardHired: false,
+    pets: [], // owned pet ids
+    robots: [], // owned robot ids
+    lastPetCareDay: 0,
+    lastRobotTrainDay: 0,
+    cloudBonusClaimed: false,
+    avatar: {
+      gender: 'female',
+      skin: CREATOR_OPTIONS.skins[0],
+      hair: 'bun',
+      hairColor: CREATOR_OPTIONS.hairColors[0],
+      outfit: 'qipao',
+      outfitColor: CREATOR_OPTIONS.outfitColors[0],
+      apron: 'mint',
+      accessory: 'none',
+    },
+    inventory: {}, // { itemId: qty }
+    vocab: {}, // { itemId: { level: 1|2|3, lastDay: number, seenCount: number } }
+    soldCounts: {}, // { itemId: count }
+    licenses: {}, // { licId: { passed: true, score: number } }
+    todayWords: [],
+    settings: {
+      bgmVol: 0.6,
+      sfxVol: 0.85,
+      ttsVol: 1.0,
+      ttsRate: 0.95,
+    },
+  };
+}
+
+let state = createDefaultState();
+let currentUser = null;
+let saveSyncTimer = null;
+let activeScreen = 'scrOnboard';
+
+// Street navigation state
+let playerX = 1010;
+let streetWalkTimer = null;
+const BUILDINGS = [
+  { id: 'office', x: 340, name: 'Văn phòng Phố Tàu', zh: '商业办公室', sub: 'Thi giấy phép' },
+  { id: 'tea', x: 640, name: 'Quán trà', zh: '茶馆', sub: 'Thuê bảo vệ' },
+  { id: 'shop', x: 1010, name: 'Tiệm của bạn', zh: '小卖部', sub: 'Vào tiệm' },
+  { id: 'market', x: 1470, name: 'Chợ sỉ', zh: '批发市场', sub: 'Nhập hàng' },
+  { id: 'pet', x: 1850, name: 'Tiệm thú cưng', zh: '宠物店', sub: 'Mở ở GĐ2', minStage: 2 },
+  { id: 'robot', x: 2140, name: 'Tiệm robot', zh: '机器人店', sub: 'Mở ở GĐ3', minStage: 3 },
+];
+
+// Market session state
+let marketSession = null;
+let pickerSelected = [];
+let pickerCat = 'all';
+
+// Shop session state
+let shopSession = null;
+let shopSpeed = 1;
+let checkoutTimer = null;
+let thiefTimeout = null;
+
+// Gift scratch state
+let giftSession = null;
+
+// License exam state
+let licCat = 'fruit';
+let examSession = null;
+
+// Auth modal mode
+let authMode = 'save'; // 'save' | 'restore'
+let pendingOtpEmail = '';
+
+// Tutorial state
+let tutStep = 0;
+
+// ---------- Helpers ----------
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 2500);
+}
+
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function persistState(syncCloud = true) {
+  try {
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(state));
+  } catch {
+    // ignore quota error
+  }
+  if (syncCloud && currentUser) {
+    clearTimeout(saveSyncTimer);
+    saveSyncTimer = setTimeout(async () => {
+      try {
+        await api.putSave(state);
+        updateCloudBadge();
+      } catch {
+        // retry on next persist
+      }
+    }, 600);
+  }
+}
+
+function loadLocalState() {
+  try {
+    const raw = localStorage.getItem(LOCAL_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        ...createDefaultState(),
+        ...parsed,
+        avatar: { ...createDefaultState().avatar, ...(parsed.avatar || {}) },
+        settings: { ...createDefaultState().settings, ...(parsed.settings || {}) },
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function learnWord(itemId, upgrade = false) {
+  const rec = state.vocab[itemId];
+  if (!rec) {
+    state.vocab[itemId] = { level: 1, lastDay: state.day, seenCount: 1 };
+  } else {
+    rec.seenCount = (rec.seenCount || 1) + 1;
+    if (upgrade && rec.lastDay < state.day && rec.level < 3) {
+      rec.level += 1;
+    }
+    rec.lastDay = state.day;
+  }
+  if (!state.todayWords.includes(itemId)) {
+    state.todayWords.push(itemId);
+  }
+}
+
+// ---------- Responsive Stage Scaling & Snowfall ----------
+function updateStageScale() {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const scale = Math.min(vw / 844, vh / 390);
+  document.documentElement.style.setProperty('--s', String(Math.max(0.45, Math.min(scale, 2.2))));
+}
+
+function initSnow() {
+  const canvas = $('snowCanvas');
+  const ctx = canvas.getContext('2d');
+  let w = 0;
+  let h = 0;
+  const flakes = Array.from({ length: 42 }, () => ({
+    x: Math.random(),
+    y: Math.random(),
+    r: 1.5 + Math.random() * 2.5,
+    vy: 0.25 + Math.random() * 0.5,
+    vx: -0.2 + Math.random() * 0.4,
+    a: 0.35 + Math.random() * 0.5,
+  }));
+
+  function resize() {
+    w = canvas.width = window.innerWidth;
+    h = canvas.height = window.innerHeight;
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  function frame() {
+    ctx.clearRect(0, 0, w, h);
+    for (const f of flakes) {
+      f.y += f.vy / Math.max(h, 400);
+      f.x += f.vx / Math.max(w, 600);
+      if (f.y > 1) { f.y = -0.02; f.x = Math.random(); }
+      if (f.x > 1) f.x = 0;
+      if (f.x < 0) f.x = 1;
+      ctx.beginPath();
+      ctx.arc(f.x * w, f.y * h, f.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,255,255,${f.a})`;
+      ctx.fill();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------- Screen Router & HUD ----------
+function showScreen(id) {
+  activeScreen = id;
+  document.querySelectorAll('.screen').forEach((el) => el.classList.toggle('active', el.id === id));
+
+  const wrap = $('wrap');
+  wrap.className = '';
+  if (id === 'scrShop') wrap.classList.add('mode-shop');
+  else if (id === 'scrCreator') wrap.classList.add('mode-creator');
+  else if (id === 'scrLicence') wrap.classList.add('mode-licence');
+  else if (id === 'scrLedger' || id === 'scrGift') wrap.classList.add('mode-ledger');
+
+  const showHud = ['scrStreet', 'scrMarket', 'scrShop'].includes(id);
+  $('hud').classList.toggle('hidden', !showHud);
+  $('hudShopClock').classList.toggle('hidden', id !== 'scrShop');
+  $('btnShopSpeed').classList.toggle('hidden', id !== 'scrShop');
+
+  updateHud();
+}
+
+function updateHud() {
+  $('hudMoney').textContent = `¥${state.money}`;
+  $('hudDay').textContent = `第${state.day}天`;
+  $('hudWords').textContent = `${Object.keys(state.vocab).length} từ`;
+  $('hudStars').textContent = `★ ${state.stars.toFixed(1)}`;
+  updateCloudBadge();
+  updateStageWidget();
+}
+
+function updateCloudBadge() {
+  const lbl = $('hudCloudLabel');
+  if (currentUser) {
+    const short = currentUser.email.split('@')[0].slice(0, 10);
+    lbl.textContent = `✓ ${short}`;
+  } else {
+    lbl.textContent = 'Lưu tiệm';
+  }
+}
+
+function hasPetBuff(key) {
+  return (state.pets || []).some((id) => PETS.find((p) => p.id === id)?.buffKey === key);
+}
+
+function hasRobotBuff(key) {
+  return (state.robots || []).some((id) => ROBOTS.find((r) => r.id === id)?.buffKey === key);
+}
+
+function updateStageWidget() {
+  const cur = STAGES.find((s) => s.stage === state.stage) || STAGES[0];
+  $('stageName').textContent = `${cur.zh} · Lv.${cur.stage}`;
+  $('stageCode').textContent = `GĐ${cur.stage}`;
+
+  if (!cur.nextRep) {
+    $('stageFill').style.width = '100%';
+    $('stageSub').textContent = '🏆 Đại gia Phố Tàu · Cấp tối đa!';
+    return;
+  }
+
+  const pct = Math.min(100, Math.round((state.rep / cur.nextRep) * 100));
+  $('stageFill').style.width = `${pct}%`;
+  $('stageSub').textContent =
+    state.rep >= cur.nextRep && state.money >= cur.nextMoney
+      ? `✨ Đủ điều kiện! Bấm lên ${cur.nextZh}`
+      : `Uy tín ${state.rep}/${cur.nextRep} · lên ${cur.nextZh}`;
+}
+
+// ---------- Screen 1: Welcome / Onboard ----------
+function renderOnboardVisuals() {
+  $('onboardBg').innerHTML = `
+    <svg viewBox="0 0 1280 390" width="100%" height="100%" preserveAspectRatio="xMidYMax slice">
+      <!-- Twinkling string lights -->
+      <path d="M0 32 Q320 62 640 34 T1280 34" fill="none" stroke="#4A2E22" stroke-width="2.4"/>
+      ${[60,150,240,330,420,510,600,690,780,870,960,1050,1140,1220]
+        .map((x, idx) => {
+          const colors = ['#E8534E', '#F2C14E', '#57B894', '#5CA4D6'];
+          const y = 38 + Math.sin(idx * 0.7) * 10;
+          return `<circle class="bulb" cx="${x}" cy="${y}" r="7" fill="${colors[idx % 4]}" stroke="#4A2E22" stroke-width="2.2"/>`;
+        })
+        .join('')}
+      <!-- Stylized Street Buildings -->
+      <rect x="40" y="130" width="190" height="190" fill="#F2E2C4" stroke="#4A2E22" stroke-width="4"/>
+      <rect x="28" y="110" width="214" height="32" rx="6" fill="#2E8B6E" stroke="#4A2E22" stroke-width="4"/>
+      <rect x="260" y="112" width="160" height="208" fill="#E8D2AE" stroke="#4A2E22" stroke-width="4"/>
+      <polygon points="246,114 340,76 434,114" fill="#C43A32" stroke="#4A2E22" stroke-width="4"/>
+      <rect x="440" y="96" width="400" height="224" fill="#F7E8CC" stroke="#4A2E22" stroke-width="4"/>
+      <polygon points="414,104 452,66 828,66 866,104" fill="#4E8382" stroke="#4A2E22" stroke-width="4"/>
+      <rect x="866" y="116" width="210" height="204" fill="#EDD8B5" stroke="#4A2E22" stroke-width="4"/>
+      <rect x="854" y="98" width="234" height="24" fill="#C98B55" stroke="#4A2E22" stroke-width="4"/>
+      <rect x="1100" y="130" width="160" height="190" fill="#F2E2C4" stroke="#4A2E22" stroke-width="4"/>
+      <!-- Road -->
+      <rect x="0" y="318" width="1280" height="72" fill="#B69364" stroke="#4A2E22" stroke-width="4"/>
+      <line x1="0" y1="354" x2="1280" y2="354" stroke="#FFF8EA" stroke-width="4" stroke-dasharray="28 32" opacity="0.7"/>
+    </svg>`;
+
+  $('onboardArt').innerHTML = `
+    <div style="position:relative;width:205px;height:185px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;">
+      <svg viewBox="0 0 210 155" width="204" height="150" style="position:absolute;top:6px;">
+        <rect x="22" y="42" width="166" height="106" fill="#FFFDF8" stroke="#4A2E22" stroke-width="4"/>
+        <polygon points="10,44 24,14 186,14 200,44" fill="#53898A" stroke="#4A2E22" stroke-width="4" stroke-linejoin="round"/>
+        <rect x="52" y="54" width="106" height="32" rx="6" fill="#D83232" stroke="#4A2E22" stroke-width="3.2"/>
+        <text x="105" y="76" text-anchor="middle" fill="#FCE29C" font-size="18" font-weight="900" class="zh">小卖部</text>
+        <rect x="84" y="96" width="42" height="52" fill="#CBEAF7" stroke="#4A2E22" stroke-width="3.2"/>
+      </svg>
+      <div style="display:flex;align-items:flex-end;gap:14px;position:relative;z-index:2;margin-bottom:4px;">
+        ${renderAvatar(state.avatar, { size: 70 })}
+        ${renderCat({ size: 62 })}
+      </div>
+    </div>`;
+
+  $('btnStartNew').textContent = state.onboardDone ? 'Vào tiệm chơi tiếp ▶' : 'Chơi ngay ▶';
+}
+
+// ---------- Screen 2: Character Creator ----------
+let creatorTab = 'face';
+
+function openCreator() {
+  showScreen('scrCreator');
+  renderCreator();
+}
+
+function renderCreator() {
+  $('creatorAvatarPreview').innerHTML = renderAvatar(state.avatar, { size: 112 });
+  $('creatorCatPreview').innerHTML = renderCat({ size: 52 });
+
+  const hairList = CREATOR_OPTIONS.hairStyles[state.avatar.gender];
+  const hairObj = hairList.find((h) => h.id === state.avatar.hair) || hairList[0];
+  const outfitObj = CREATOR_OPTIONS.outfits.find((o) => o.id === state.avatar.outfit) || CREATOR_OPTIONS.outfits[0];
+  $('creatorCaption').textContent = `${hairObj.vi} · ${outfitObj.vi}`;
+
+  document.querySelectorAll('.gender-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.gender === state.avatar.gender);
+  });
+  document.querySelectorAll('[data-ctab]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.ctab === creatorTab);
+  });
+
+  const body = $('creatorBody');
+  if (creatorTab === 'face') {
+    body.innerHTML = `
+      <div>
+        <div class="opt-label">Màu da</div>
+        <div class="swatch-row">
+          ${CREATOR_OPTIONS.skins
+            .map(
+              (c) =>
+                `<button type="button" class="swatch ${state.avatar.skin === c ? 'active' : ''}" style="background:${c}" data-skin="${c}"></button>`
+            )
+            .join('')}
+        </div>
+      </div>
+      <div>
+        <div class="opt-label">Kiểu tóc</div>
+        <div class="choice-grid">
+          ${hairList
+            .map(
+              (h) =>
+                `<button type="button" class="choice-pill ${state.avatar.hair === h.id ? 'active' : ''}" data-hair="${h.id}">
+                  <span class="hz zh">${h.hz}</span><span class="vi">${h.vi}</span>
+                </button>`
+            )
+            .join('')}
+        </div>
+      </div>
+      <div>
+        <div class="opt-label">Màu tóc</div>
+        <div class="swatch-row">
+          ${CREATOR_OPTIONS.hairColors
+            .map(
+              (c) =>
+                `<button type="button" class="swatch ${state.avatar.hairColor === c ? 'active' : ''}" style="background:${c}" data-hcolor="${c}"></button>`
+            )
+            .join('')}
+        </div>
+      </div>`;
+  } else if (creatorTab === 'outfit') {
+    body.innerHTML = `
+      <div>
+        <div class="opt-label">Trang phục</div>
+        <div class="choice-grid">
+          ${CREATOR_OPTIONS.outfits
+            .map(
+              (o) =>
+                `<button type="button" class="choice-pill ${state.avatar.outfit === o.id ? 'active' : ''}" data-outfit="${o.id}">
+                  <span class="hz zh">${o.hz}</span><span class="vi">${o.vi}</span>
+                </button>`
+            )
+            .join('')}
+        </div>
+      </div>
+      <div>
+        <div class="opt-label">Màu áo</div>
+        <div class="swatch-row">
+          ${CREATOR_OPTIONS.outfitColors
+            .map(
+              (c) =>
+                `<button type="button" class="swatch ${state.avatar.outfitColor === c ? 'active' : ''}" style="background:${c}" data-ocolor="${c}"></button>`
+            )
+            .join('')}
+        </div>
+      </div>
+      <div>
+        <div class="opt-label">Tạp dề</div>
+        <div class="choice-grid" style="grid-template-columns:repeat(4,1fr);">
+          ${CREATOR_OPTIONS.aprons
+            .map(
+              (a) =>
+                `<button type="button" class="choice-pill ${state.avatar.apron === a.id ? 'active' : ''}" data-apron="${a.id}">
+                  <span class="hz">${a.vi}</span>
+                </button>`
+            )
+            .join('')}
+        </div>
+      </div>`;
+  } else {
+    body.innerHTML = `
+      <div>
+        <div class="opt-label">Phụ kiện (chạm để nghe phát âm tiếng Trung 🔊)</div>
+        <div class="choice-grid">
+          ${CREATOR_OPTIONS.accessories
+            .map(
+              (a) =>
+                `<button type="button" class="choice-pill ${state.avatar.accessory === a.id ? 'active' : ''}" data-acc="${a.id}" data-speak="${a.hz}">
+                  <span class="hz zh">${a.hz}</span><span class="vi">${a.vi}</span>
+                </button>`
+            )
+            .join('')}
+        </div>
+      </div>`;
+  }
+
+  body.querySelectorAll('[data-skin]').forEach((b) =>
+    b.addEventListener('click', () => { state.avatar.skin = b.dataset.skin; sound.play('click'); renderCreator(); })
+  );
+  body.querySelectorAll('[data-hair]').forEach((b) =>
+    b.addEventListener('click', () => { state.avatar.hair = b.dataset.hair; sound.play('click'); renderCreator(); })
+  );
+  body.querySelectorAll('[data-hcolor]').forEach((b) =>
+    b.addEventListener('click', () => { state.avatar.hairColor = b.dataset.hcolor; sound.play('click'); renderCreator(); })
+  );
+  body.querySelectorAll('[data-outfit]').forEach((b) =>
+    b.addEventListener('click', () => { state.avatar.outfit = b.dataset.outfit; sound.play('click'); renderCreator(); })
+  );
+  body.querySelectorAll('[data-ocolor]').forEach((b) =>
+    b.addEventListener('click', () => { state.avatar.outfitColor = b.dataset.ocolor; sound.play('click'); renderCreator(); })
+  );
+  body.querySelectorAll('[data-apron]').forEach((b) =>
+    b.addEventListener('click', () => { state.avatar.apron = b.dataset.apron; sound.play('click'); renderCreator(); })
+  );
+  body.querySelectorAll('[data-acc]').forEach((b) =>
+    b.addEventListener('click', () => {
+      state.avatar.accessory = b.dataset.acc;
+      sound.play('click');
+      if (b.dataset.acc !== 'none') sound.speak(b.dataset.speak);
+      renderCreator();
+    })
+  );
+}
+
+function randomizeCreator() {
+  const g = Math.random() < 0.5 ? 'female' : 'male';
+  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  state.avatar = {
+    gender: g,
+    skin: pick(CREATOR_OPTIONS.skins),
+    hair: pick(CREATOR_OPTIONS.hairStyles[g]).id,
+    hairColor: pick(CREATOR_OPTIONS.hairColors),
+    outfit: pick(CREATOR_OPTIONS.outfits).id,
+    outfitColor: pick(CREATOR_OPTIONS.outfitColors),
+    apron: pick(CREATOR_OPTIONS.aprons).id,
+    accessory: pick(CREATOR_OPTIONS.accessories).id,
+  };
+  sound.play('click');
+  renderCreator();
+}
+
+// ---------- Screen 3: Chinatown Street & Onboarding ----------
+function openStreet(targetX = null) {
+  showScreen('scrStreet');
+  if (typeof targetX === 'number') playerX = targetX;
+  renderStreet();
+
+  if (!state.onboardDone) {
+    startCatOnboarding(1);
+  } else {
+    updateStreetGuide();
+  }
+}
+
+function renderStreet() {
+  const shopSign = state.shopName || 'Tiệm của bạn';
+  const stageInfo = STAGES.find((s) => s.stage === state.stage) || STAGES[0];
+  const stageZh = stageInfo.zh;
+
+  $('streetBuildings').innerHTML = `
+    <!-- String Lights Across Street -->
+    <svg viewBox="0 0 2400 70" width="2400" height="70" style="position:absolute;top:24px;left:0;pointer-events:none;z-index:1;">
+      <path d="M0 14 Q300 48 600 18 T1200 18 T1800 18 T2400 18" fill="none" stroke="#4A2E22" stroke-width="2.4"/>
+      ${Array.from({ length: 30 }, (_, i) => {
+        const x = 40 + i * 80;
+        const y = 24 + Math.sin(i * 0.8) * 11;
+        const col = ['#E8534E', '#F2C14E', '#57B894', '#5CA4D6'][i % 4];
+        return `<circle class="bulb" cx="${x}" cy="${y}" r="6.5" fill="${col}" stroke="#4A2E22" stroke-width="2.2"/>`;
+      }).join('')}
+    </svg>
+
+    <!-- 1. Văn phòng Phố Tàu -->
+    <div class="building" data-bid="office" style="left:210px;width:260px;height:184px;">
+      <div class="b-tag mint">📋 Giấy phép · 办公室</div>
+      <svg viewBox="0 0 260 184" width="260" height="184">
+        <rect x="16" y="34" width="228" height="148" fill="#F2E4C8" stroke="#4A2E22" stroke-width="4"/>
+        <rect x="6" y="16" width="248" height="28" rx="6" fill="#2A8A6C" stroke="#4A2E22" stroke-width="4"/>
+        <rect x="64" y="48" width="132" height="32" rx="6" fill="#FFF8EA" stroke="#4A2E22" stroke-width="3"/>
+        <text x="130" y="69" text-anchor="middle" font-size="14" font-weight="900" fill="#4A2E22" class="zh">商业办公室</text>
+        <rect x="40" y="102" width="52" height="42" fill="#CBEAF7" stroke="#4A2E22" stroke-width="3"/>
+        <rect x="168" y="102" width="52" height="42" fill="#CBEAF7" stroke="#4A2E22" stroke-width="3"/>
+        <rect x="106" y="96" width="48" height="86" fill="#7AB3A0" stroke="#4A2E22" stroke-width="3.2"/>
+      </svg>
+    </div>
+
+    <!-- 2. Quán trà 茶馆 -->
+    <div class="building" data-bid="tea" style="left:530px;width:220px;height:178px;">
+      <div class="b-tag">${state.guardHired ? '🛡 Anh Hổ đang trực' : '🍵 Quán trà · Thuê bảo vệ'}</div>
+      <svg viewBox="0 0 220 178" width="220" height="178">
+        <rect x="16" y="42" width="188" height="134" fill="#EBD3AC" stroke="#4A2E22" stroke-width="4"/>
+        <polygon points="4,46 28,12 192,12 216,46" fill="#B53B33" stroke="#4A2E22" stroke-width="4" stroke-linejoin="round"/>
+        <rect x="66" y="54" width="88" height="30" rx="6" fill="#4A2E22"/>
+        <text x="110" y="75" text-anchor="middle" font-size="17" font-weight="900" fill="#F2C14E" class="zh">茶馆</text>
+        <rect x="82" y="98" width="56" height="78" fill="#A66E43" stroke="#4A2E22" stroke-width="3.2"/>
+      </svg>
+    </div>
+
+    <!-- 3. Tiệm của bạn (Centerpiece!) -->
+    <div class="building" data-bid="shop" style="left:820px;width:380px;height:212px;">
+      <div class="b-tag ${state.phase === 'afternoon' ? 'btn-pulse' : 'mint'}">
+        ${state.phase === 'afternoon' ? '🔔 Mở cửa bán hàng!' : '🏪 Vào tiệm'}
+      </div>
+      <svg viewBox="0 0 380 212" width="380" height="212">
+        <!-- Main wall -->
+        <rect x="26" y="56" width="328" height="154" fill="#FFF7E4" stroke="#4A2E22" stroke-width="4"/>
+        <!-- Pillars -->
+        <rect x="26" y="56" width="16" height="154" fill="#C43A32" stroke="#4A2E22" stroke-width="3.2"/>
+        <rect x="338" y="56" width="16" height="154" fill="#C43A32" stroke="#4A2E22" stroke-width="3.2"/>
+        <!-- Roof -->
+        <polygon points="8,62 34,20 346,20 372,62" fill="${state.stage >= 2 ? '#2B8A6E' : '#518687'}" stroke="#4A2E22" stroke-width="4" stroke-linejoin="round"/>
+        <!-- Dynamic Shop Nameplate -->
+        <rect x="112" y="24" width="156" height="28" rx="8" fill="#8A5A3B" stroke="#4A2E22" stroke-width="3"/>
+        <text x="190" y="43" text-anchor="middle" font-size="13" font-weight="800" fill="#FFF8EA">${shopSign}</text>
+        <!-- Chinese Red Signboard -->
+        <rect x="116" y="66" width="148" height="38" rx="7" fill="#D83232" stroke="#4A2E22" stroke-width="3.4"/>
+        <rect x="121" y="71" width="138" height="28" rx="4" fill="none" stroke="#F2C14E" stroke-width="2"/>
+        <text x="190" y="92" text-anchor="middle" font-size="22" font-weight="900" fill="#FCE29C" class="brush">${stageZh}</text>
+        <!-- Lanterns -->
+        <g style="transform-origin:70px 62px;animation:swing 3s ease-in-out infinite;">
+          <ellipse cx="70" cy="82" rx="14" ry="16" fill="#D83232" stroke="#4A2E22" stroke-width="3"/>
+          <line x1="70" y1="98" x2="70" y2="108" stroke="#F2C14E" stroke-width="3"/>
+        </g>
+        <g style="transform-origin:310px 62px;animation:swing 3s ease-in-out infinite 0.8s;">
+          <ellipse cx="310" cy="82" rx="14" ry="16" fill="#D83232" stroke="#4A2E22" stroke-width="3"/>
+          <line x1="310" y1="98" x2="310" y2="108" stroke="#F2C14E" stroke-width="3"/>
+        </g>
+        <!-- Door + Windows -->
+        <rect x="150" y="116" width="80" height="94" fill="#CBEAF7" stroke="#4A2E22" stroke-width="3.5"/>
+        <circle cx="190" cy="144" r="14" fill="#3B9C5B" stroke="#4A2E22" stroke-width="2.5"/>
+        <circle cx="190" cy="144" r="6" fill="#CBEAF7" stroke="#4A2E22" stroke-width="2"/>
+        <rect x="54" y="122" width="82" height="54" fill="#F2D7A4" stroke="#4A2E22" stroke-width="3"/>
+        <rect x="244" y="122" width="82" height="54" fill="#F2D7A4" stroke="#4A2E22" stroke-width="3"/>
+        <!-- Mini Fruit Crate -->
+        <polygon points="244,180 330,180 322,208 252,208" fill="#A66D3E" stroke="#4A2E22" stroke-width="3"/>
+        <circle cx="270" cy="176" r="9" fill="#E04F45" stroke="#4A2E22" stroke-width="2.4"/>
+        <circle cx="290" cy="176" r="9" fill="#F28C28" stroke="#4A2E22" stroke-width="2.4"/>
+        <path d="M300 176 A10 10 0 0 0 320 176 Z" fill="#3B9C5B" stroke="#4A2E22" stroke-width="2.4"/>
+      </svg>
+    </div>
+
+    <!-- 4. Chợ sỉ 批发市场 -->
+    <div class="building" data-bid="market" style="left:1320px;width:300px;height:186px;">
+      <div class="b-tag ${state.phase === 'morning' ? 'btn-pulse' : ''}">🛒 Chợ sỉ · 批发市场</div>
+      <svg viewBox="0 0 300 186" width="300" height="186">
+        <rect x="16" y="48" width="268" height="136" fill="#F6E2BE" stroke="#4A2E22" stroke-width="4"/>
+        <!-- Striped Awning -->
+        <path d="M8 50 L22 18 H278 L292 50 Z" fill="#D83232" stroke="#4A2E22" stroke-width="4" stroke-linejoin="round"/>
+        ${[42,98,154,210].map((x) => `<rect x="${x}" y="20" width="28" height="28" fill="#FFF8EA"/>`).join('')}
+        <rect x="70" y="60" width="160" height="34" rx="6" fill="#D83232" stroke="#4A2E22" stroke-width="3.2"/>
+        <text x="150" y="84" text-anchor="middle" font-size="20" fill="#FCE29C" class="brush">批发市场</text>
+        <!-- Crates -->
+        <rect x="38" y="128" width="66" height="54" fill="#B87D4B" stroke="#4A2E22" stroke-width="3"/>
+        <rect x="116" y="128" width="68" height="54" fill="#B87D4B" stroke="#4A2E22" stroke-width="3"/>
+        <rect x="196" y="128" width="66" height="54" fill="#B87D4B" stroke="#4A2E22" stroke-width="3"/>
+      </svg>
+    </div>
+
+    <!-- 5. Tiệm thú cưng (Stage 2) -->
+    <div class="building" data-bid="pet" style="left:1740px;width:220px;height:168px;opacity:${state.stage >= 2 ? 1 : 0.72};">
+      <div class="b-tag ${state.stage >= 2 ? 'mint' : 'locked'}">${state.stage >= 2 ? '🐾 Tiệm thú cưng' : '🔒 Mở ở GĐ2'}</div>
+      <svg viewBox="0 0 220 168" width="220" height="168">
+        <rect x="16" y="36" width="188" height="130" fill="#FCE4D6" stroke="#4A2E22" stroke-width="4"/>
+        <rect x="8" y="16" width="204" height="26" rx="6" fill="#E68A5C" stroke="#4A2E22" stroke-width="4"/>
+        <text x="110" y="74" text-anchor="middle" font-size="18" font-weight="900" fill="#4A2E22" class="zh">宠物店</text>
+        <rect x="76" y="94" width="68" height="72" fill="#FFF8EA" stroke="#4A2E22" stroke-width="3"/>
+      </svg>
+    </div>
+
+    <!-- 6. Tiệm robot (Stage 3) -->
+    <div class="building" data-bid="robot" style="left:2030px;width:220px;height:168px;opacity:${state.stage >= 3 ? 1 : 0.72};">
+      <div class="b-tag ${state.stage >= 3 ? 'mint' : 'locked'}">${state.stage >= 3 ? '🤖 Tiệm robot' : '🔒 Mở ở GĐ3'}</div>
+      <svg viewBox="0 0 220 168" width="220" height="168">
+        <rect x="16" y="36" width="188" height="130" fill="#DCECF5" stroke="#4A2E22" stroke-width="4"/>
+        <rect x="8" y="16" width="204" height="26" rx="6" fill="#4E7EA3" stroke="#4A2E22" stroke-width="4"/>
+        <text x="110" y="74" text-anchor="middle" font-size="18" font-weight="900" fill="#4A2E22" class="zh">机器人店</text>
+        <rect x="76" y="94" width="68" height="72" fill="#FFF8EA" stroke="#4A2E22" stroke-width="3"/>
+      </svg>
+    </div>
+  `;
+
+  $('streetCat').innerHTML = renderCat({ size: 58 });
+  $('streetPlayer').innerHTML = renderAvatar(state.avatar, { size: 78 });
+
+  $('streetBuildings')
+    .querySelectorAll('.building')
+    .forEach((el) => {
+      el.addEventListener('click', () => {
+        const b = BUILDINGS.find((x) => x.id === el.dataset.bid);
+        if (b) walkToBuilding(b);
+      });
+    });
+
+  syncStreetCamera();
+}
+
+function syncStreetCamera() {
+  const player = $('streetPlayer');
+  player.style.left = `${playerX}px`;
+  // Center playerX at x=422 in the 844px stage
+  const camOffset = 422 - playerX;
+  $('streetWorld').style.transform = `translateX(${camOffset}px)`;
+}
+
+function walkToBuilding(b) {
+  if (!state.onboardDone) return;
+  sound.play('click');
+  const player = $('streetPlayer');
+  player.classList.add('walking');
+  playerX = b.x;
+  syncStreetCamera();
+
+  clearTimeout(streetWalkTimer);
+  streetWalkTimer = setTimeout(() => {
+    player.classList.remove('walking');
+    enterBuilding(b.id);
+  }, 460);
+}
+
+function walkDelta(dx) {
+  if (!state.onboardDone) return;
+  playerX = Math.max(260, Math.min(2180, playerX + dx));
+  const player = $('streetPlayer');
+  player.classList.add('walking');
+  syncStreetCamera();
+  clearTimeout(streetWalkTimer);
+  streetWalkTimer = setTimeout(() => player.classList.remove('walking'), 320);
+}
+
+function enterBuilding(id) {
+  if (id === 'market') {
+    if (state.phase !== 'morning') {
+      showToast('Chiều rồi! Về tiệm mở cửa bán hàng trước nhé.');
+      return;
+    }
+    openMarket();
+  } else if (id === 'shop') {
+    const totalStock = Object.values(state.inventory).reduce((a, b) => a + b, 0);
+    if (state.phase === 'morning' && totalStock === 0) {
+      showToast('Kệ hàng đang trống! Đi sang Chợ sỉ nhập hàng trước nhé.');
+      return;
+    }
+    openShop();
+  } else if (id === 'office') {
+    openLicence();
+  } else if (id === 'tea') {
+    openTeaModal();
+  } else if (id === 'pet') {
+    openPetShop('adopt');
+  } else if (id === 'robot') {
+    openRobotShop('buy');
+  }
+}
+
+function updateStreetGuide() {
+  const guide = $('streetGuide');
+  if (!state.onboardDone) {
+    guide.classList.add('hidden');
+    return;
+  }
+  guide.classList.remove('hidden');
+  if (state.phase === 'morning') {
+    $('guideArrow').textContent = '→';
+    $('guideTitle').textContent = 'Chợ sỉ 批发市场';
+    $('guideSub').textContent = `Sáng ngày ${state.day} · nhập hàng & học từ mới · chạm để đi`;
+    guide.onclick = () => walkToBuilding(BUILDINGS.find((b) => b.id === 'market'));
+  } else {
+    $('guideArrow').textContent = '🏪';
+    $('guideTitle').textContent = `Vào ${state.shopName || 'tiệm của bạn'}`;
+    $('guideSub').textContent = 'Hàng đã lên kệ · mở cửa đón khách chiều ngay!';
+    guide.onclick = () => walkToBuilding(BUILDINGS.find((b) => b.id === 'shop'));
+  }
+}
+
+// ---------- Mèo Thần Tài Guided Onboarding ----------
+function startCatOnboarding(step) {
+  const overlay = $('catTalk');
+  overlay.classList.remove('hidden');
+  $('catDialogSvg').innerHTML = renderCat({ size: 84 });
+
+  if (step === 1) {
+    $('catMsg').innerHTML =
+      'Meo~ Chào chủ tiệm mới! Mình là <strong>Nguyên Bảo</strong> (Mèo Thần Tài). Trước tiên, đặt tên cho tiệm tạp hoá của bạn để treo biển hiệu nhé!';
+    $('catActions').innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;">
+        <input type="text" id="shopNameInput" class="cat-input" maxlength="20" placeholder="VD: Tiệm Minh Anh" value="${state.shopName || ''}" />
+        <button type="button" class="btn btn-mint" id="btnConfirmShopName">Treo biển ▶</button>
+      </div>`;
+    $('shopNameInput').focus();
+    const submitName = () => {
+      const val = $('shopNameInput').value.trim() || 'Tiệm Phố Tàu';
+      state.shopName = val;
+      sound.play('stamp');
+      renderStreet();
+      startCatOnboarding(2);
+    };
+    $('btnConfirmShopName').onclick = submitName;
+    $('shopNameInput').onkeydown = (e) => { if (e.key === 'Enter') submitName(); };
+  } else if (step === 2) {
+    $('catMsg').innerHTML =
+      `Biển hiệu <strong>"${state.shopName}"</strong> đẹp quá! Tặng bạn phong bao lì xì khai trương <strong style="color:#D83232;">开业红包 +¥400</strong> làm vốn đi chợ sỉ buổi sáng!`;
+    $('catActions').innerHTML = `<button type="button" class="btn btn-orange" id="btnClaimRedEnv">🧧 Nhận lì xì ¥400</button>`;
+    $('btnClaimRedEnv').onclick = () => {
+      state.money = 400;
+      sound.play('coin');
+      updateHud();
+      startCatOnboarding(3);
+    };
+  } else if (step === 3) {
+    $('catMsg').innerHTML = 'Bạn đang ở mức tiếng Trung nào? Nguyên Bảo sẽ chỉnh độ khó & gợi ý Pinyin cho vừa sức!';
+    $('catActions').innerHTML = `
+      <div class="level-grid">
+        ${LEVELS.map(
+          (l) => `
+          <button type="button" class="level-card" data-lvl="${l.id}">
+            <strong>${l.title}</strong>
+            <span>${l.desc}</span>
+          </button>`
+        ).join('')}
+      </div>`;
+    $('catActions')
+      .querySelectorAll('[data-lvl]')
+      .forEach((btn) => {
+        btn.onclick = () => {
+          state.level = btn.dataset.lvl;
+          state.onboardDone = true;
+          state.created = true;
+          state.phase = 'morning';
+          sound.play('fanfare');
+          overlay.classList.add('hidden');
+          persistState();
+          updateStreetGuide();
+          showToast('Khai trương thuận lợi! Chạm vào Chợ sỉ để nhập mẻ hàng đầu tiên nhé!');
+        };
+      });
+  }
+}
+
+// ---------- Screen 4: Wholesale Market ----------
+function openMarket() {
+  showScreen('scrMarket');
+  $('vendorSvg').innerHTML = renderVendor(58);
+  $('marketReceipt').classList.add('hidden');
+
+  if (state.day === 1) {
+    $('marketPicker').classList.add('hidden');
+    $('marketWorkArea').classList.remove('hidden');
+    startMarketFlow(DAY1_STARTER_IDS, []);
+  } else {
+    // Day 2+: let player pick up to 8 items
+    $('marketWorkArea').classList.add('hidden');
+    $('marketPicker').classList.remove('hidden');
+    pickerCat = 'all';
+    pickerSelected = suggestMarketItems();
+    renderPicker();
+  }
+}
+
+function getUnlockedItems() {
+  const unlockedCats = new Set(CATEGORIES.filter((c) => c.unlockDay <= state.day).map((c) => c.id));
+  return ITEMS.filter((i) => unlockedCats.has(i.cat));
+}
+
+function suggestMarketItems() {
+  const pool = getUnlockedItems();
+  const unseen = pool.filter((i) => !state.vocab[i.id]);
+  const lowStock = pool.filter((i) => state.vocab[i.id] && (state.inventory[i.id] || 0) <= 1);
+  const picks = [...shuffle(unseen).slice(0, 5), ...shuffle(lowStock).slice(0, 3)].map((i) => i.id);
+  const unique = [...new Set(picks)];
+  for (const item of shuffle(pool)) {
+    if (unique.length >= 6) break;
+    if (!unique.includes(item.id)) unique.push(item.id);
+  }
+  return unique.slice(0, 8);
+}
+
+function renderPicker() {
+  const unlockedCats = new Set(CATEGORIES.filter((c) => c.unlockDay <= state.day).map((c) => c.id));
+  $('pickerCats').innerHTML = [
+    `<button type="button" class="cat-pill ${pickerCat === 'all' ? 'active' : ''}" data-pcat="all">Tất cả</button>`,
+    ...CATEGORIES.map((c) => {
+      const locked = !unlockedCats.has(c.id);
+      return `<button type="button" class="cat-pill ${pickerCat === c.id ? 'active' : ''}" data-pcat="${c.id}">
+        ${locked ? '🔒 ' : ''}${c.hz} ${c.vi}
+      </button>`;
+    }),
+  ].join('');
+
+  $('pickerCats')
+    .querySelectorAll('[data-pcat]')
+    .forEach((b) => {
+      b.onclick = () => {
+        pickerCat = b.dataset.pcat;
+        sound.play('click');
+        renderPicker();
+      };
+    });
+
+  const list = pickerCat === 'all' ? ITEMS : ITEMS.filter((i) => i.cat === pickerCat);
+  $('pickerGrid').innerHTML = list
+    .map((item) => {
+      const cat = CATEGORIES.find((c) => c.id === item.cat);
+      const locked = cat.unlockDay > state.day;
+      const sel = pickerSelected.includes(item.id);
+      const stock = state.inventory[item.id] || 0;
+      return `
+        <button type="button" class="pick-card ${sel ? 'selected' : ''} ${locked ? 'locked' : ''}" data-pid="${item.id}" ${locked ? 'disabled' : ''}>
+          ${renderItemIcon(item.id, 34)}
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${item.vi}</div>
+            <div style="font-size:10.5px;color:var(--muted);">
+              ${locked ? `Mở ngày ${cat.unlockDay}` : `¥${item.cost} · tồn ${stock}`}
+            </div>
+          </div>
+        </button>`;
+    })
+    .join('');
+
+  $('pickerGrid')
+    .querySelectorAll('[data-pid]')
+    .forEach((b) => {
+      b.onclick = () => {
+        const id = b.dataset.pid;
+        sound.play('click');
+        if (pickerSelected.includes(id)) {
+          pickerSelected = pickerSelected.filter((x) => x !== id);
+        } else {
+          if (pickerSelected.length >= 8) {
+            showToast('Mỗi sáng chỉ chọn tối đa 8 món thôi nhé!');
+            return;
+          }
+          pickerSelected.push(id);
+        }
+        renderPicker();
+      };
+    });
+
+  $('pickerCount').textContent = `Đã chọn: ${pickerSelected.length}/8 món`;
+  $('btnPickerGo').disabled = pickerSelected.length === 0;
+}
+
+function startMarketFlow(itemIds, clearanceIds = []) {
+  // Day 2+: add up to 3 learned words for Lão Bàng Clearance audio quiz (30% off!)
+  if (state.day >= 2 && clearanceIds.length === 0) {
+    const learned = Object.keys(state.vocab);
+    clearanceIds = shuffle(learned).slice(0, Math.min(3, learned.length));
+  }
+
+  marketSession = {
+    clearanceQueue: clearanceIds,
+    clearanceIdx: 0,
+    clearanceDiscount: 0,
+    queue: itemIds,
+    idx: 0,
+    step: clearanceIds.length > 0 ? 'clearance' : 'flash', // 'clearance' | 'flash' | 'quiz' | 'qty'
+    cart: [], // { id, qty, unitCost, totalCost, isNew }
+    newWordsCount: 0,
+  };
+  renderMarketStep();
+}
+
+function renderMarketChecklist() {
+  const ms = marketSession;
+  $('marketProg').textContent = `${ms.cart.length}/${ms.queue.length}`;
+  $('marketChecklist').innerHTML = ms.queue
+    .map((id, i) => {
+      const item = ITEM_MAP[id];
+      const done = i < ms.idx;
+      const cur = ms.step !== 'clearance' && i === ms.idx;
+      return `<div class="check-item ${done ? 'done' : cur ? 'current' : ''}">
+        <span>${item.vi}</span>
+        ${done ? '<span>✓</span>' : ''}
+      </div>`;
+    })
+    .join('');
+}
+
+function renderMarketStep() {
+  const ms = marketSession;
+  renderMarketChecklist();
+
+  // Clearance audio quiz (Day 2+ Lão Bàng Xả Hàng Cũ)
+  if (ms.step === 'clearance') {
+    const itemId = ms.clearanceQueue[ms.clearanceIdx];
+    const item = ITEM_MAP[itemId];
+    $('marketRibbon').innerHTML = `<span class="brush">清仓</span> <span>Lão Bàng xả hàng cũ · ${ms.clearanceIdx + 1}/${ms.clearanceQueue.length}</span>`;
+    $('vendorQuote').textContent = '胖老板: Nghe đúng món cũ giảm ngay 30%!';
+
+    const distractors = shuffle(ITEMS.filter((x) => x.id !== itemId)).slice(0, 3);
+    const options = shuffle([item, ...distractors]);
+
+    $('marketCardBody').innerHTML = `
+      <div style="font-size:12px;font-weight:800;color:#C45A00;">ÔN TẬP NGHE · GIẢM GIÁ SỈ</div>
+      <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin:10px 0 6px;">
+        <span class="zh" style="font-size:21px;font-weight:900;">听一听，是哪个？</span>
+        <button type="button" class="speak-btn" id="btnSpeakClear">🔊</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Bấm loa để nghe và chọn đúng món hàng</div>
+      <div class="quiz-grid" id="clearChoices">
+        ${options
+          .map(
+            (opt) => `
+          <button type="button" class="quiz-opt" data-cid="${opt.id}" style="display:flex;align-items:center;gap:10px;justify-content:center;">
+            ${renderItemIcon(opt.id, 38)}
+            <span style="font-weight:800;font-size:13px;">${opt.vi}</span>
+          </button>`
+          )
+          .join('')}
+      </div>`;
+
+    sound.speak(item.hz);
+    $('btnSpeakClear').onclick = () => sound.speak(item.hz);
+
+    $('clearChoices')
+      .querySelectorAll('[data-cid]')
+      .forEach((btn) => {
+        btn.onclick = () => {
+          if (btn.dataset.cid === itemId) {
+            btn.classList.add('right');
+            sound.play('correct');
+            learnWord(itemId, true);
+            ms.clearanceDiscount = 0.3;
+            showToast(`Chuẩn! "${item.hz}" lên cấp nhớ & giảm 30% hôm nay!`);
+            setTimeout(() => {
+              ms.clearanceIdx++;
+              if (ms.clearanceIdx >= ms.clearanceQueue.length) {
+                ms.step = 'flash';
+              }
+              renderMarketStep();
+            }, 650);
+          } else {
+            btn.classList.add('wrong', 'shake');
+            btn.disabled = true;
+            sound.play('wrong');
+          }
+        };
+      });
+    return;
+  }
+
+  // Done with queue -> show receipt!
+  if (ms.idx >= ms.queue.length) {
+    showMarketReceipt();
+    return;
+  }
+
+  const itemId = ms.queue[ms.idx];
+  const item = ITEM_MAP[itemId];
+  const isNew = !state.vocab[itemId];
+  const botDisc = hasRobotBuff('wholesaleDiscount') ? 0.2 : 0;
+  const totalDisc = Math.min(0.45, (ms.clearanceDiscount || 0) + botDisc);
+  const unitCost = totalDisc > 0 ? Math.max(1, Math.round(item.cost * (1 - totalDisc))) : item.cost;
+
+  $('marketRibbon').innerHTML = `<span class="brush">进货</span> <span>Nhập hàng · món ${ms.idx + 1}/${ms.queue.length}</span>`;
+
+  if (ms.step === 'flash') {
+    $('vendorQuote').textContent = isNew ? '胖老板: Từ mới đấy, nghe kỹ phát âm nhé!' : '胖老板: Món quen nè, ôn nhanh rồi lấy hàng!';
+    $('marketCardBody').innerHTML = `
+      <div style="font-size:11.5px;font-weight:800;color:${isNew ? '#C45A00' : '#1F835F'};">${isNew ? 'TỪ MỚI' : 'ÔN TỪ CŨ'}</div>
+      <div class="flash-circle" style="margin:8px auto 10px;">${renderItemIcon(item.id, 64)}</div>
+      <div class="flash-word" style="justify-content:center;">
+        <span class="flash-hz zh">${item.hz}</span>
+        <span class="flash-py">${item.py}</span>
+        <button type="button" class="speak-btn" id="btnFlashSpeak">🔊</button>
+      </div>
+      <div class="flash-vi">${item.vi} · lượng từ: <strong class="zh">${item.mw}</strong> (${item.mwPy})</div>
+      <button type="button" class="btn btn-mint" id="btnFlashNext">Nhớ rồi, kiểm tra nhanh ▶</button>`;
+
+    sound.speak(item.hz);
+    $('btnFlashSpeak').onclick = () => sound.speak(item.hz);
+    $('btnFlashNext').onclick = () => {
+      sound.play('click');
+      ms.step = 'quiz';
+      renderMarketStep();
+    };
+  } else if (ms.step === 'quiz') {
+    // Rotate 4 authentic quiz formats
+    const mode = ms.idx % 4;
+    const distractors = shuffle(ITEMS.filter((x) => x.id !== item.id)).slice(0, 3);
+    const options = shuffle([item, ...distractors]);
+
+    let promptHtml = '';
+    if (mode === 0) {
+      promptHtml = `<div style="margin:2px auto;">${renderItemIcon(item.id, 54)}</div>
+        <div class="zh" style="font-size:18px;font-weight:900;">这是什么？ <span style="font-size:12px;color:var(--muted);">Đây là gì?</span></div>`;
+    } else if (mode === 1) {
+      promptHtml = `<div style="font-size:21px;font-weight:900;margin:4px 0;">"${item.vi}"</div>
+        <div class="zh" style="font-size:14px;color:var(--muted);">用中文怎么说？ (Tiếng Trung nói sao?)</div>`;
+    } else if (mode === 2) {
+      promptHtml = `<div style="display:flex;align-items:center;justify-content:center;gap:8px;">
+          <span class="zh" style="font-size:28px;font-weight:900;">${item.hz}</span>
+          <button type="button" class="speak-btn" id="btnQuizSpeak">🔊</button>
+        </div>
+        <div style="font-size:13px;color:var(--muted);">是什么意思？ (Nghĩa là gì?)</div>`;
+    } else {
+      promptHtml = `<div style="display:flex;align-items:center;justify-content:center;gap:8px;">
+          <span style="font-size:24px;font-weight:900;color:#1F835F;">${item.py}</span>
+          <button type="button" class="speak-btn" id="btnQuizSpeak">🔊</button>
+        </div>
+        <div style="font-size:13px;color:var(--muted);">Chọn đúng chữ Hán tương ứng</div>`;
+    }
+
+    $('marketCardBody').innerHTML = `
+      ${promptHtml}
+      <div class="quiz-grid" id="marketQuizChoices">
+        ${options
+          .map((opt) => {
+            if (mode === 2) {
+              return `<button type="button" class="quiz-opt" data-qid="${opt.id}" style="font-size:14px;font-weight:800;">${opt.vi}</button>`;
+            }
+            if (mode === 1 || mode === 3) {
+              return `<button type="button" class="quiz-opt" data-qid="${opt.id}">
+                <div class="zh" style="font-size:20px;font-weight:900;">${opt.hz}</div>
+              </button>`;
+            }
+            return `<button type="button" class="quiz-opt" data-qid="${opt.id}">
+              <div class="zh" style="font-size:18px;font-weight:900;">${opt.hz}</div>
+              <div style="font-size:11.5px;color:#1F835F;font-weight:700;">${opt.py}</div>
+            </button>`;
+          })
+          .join('')}
+      </div>`;
+
+    const spk = $('btnQuizSpeak');
+    if (spk) spk.onclick = () => sound.speak(item.hz);
+
+    $('marketQuizChoices')
+      .querySelectorAll('[data-qid]')
+      .forEach((btn) => {
+        btn.onclick = () => {
+          if (btn.dataset.qid === item.id) {
+            btn.classList.add('right');
+            sound.play('correct');
+            sound.speak(item.hz);
+            setTimeout(() => {
+              ms.step = 'qty';
+              renderMarketStep();
+            }, 420);
+          } else {
+            btn.classList.add('wrong', 'shake');
+            btn.disabled = true;
+            sound.play('wrong');
+          }
+        };
+      });
+  } else if (ms.step === 'qty') {
+    $('vendorQuote').textContent = `胖老板: Lấy mấy ${item.mw} (${item.mwPy}) ${item.hz}?`;
+    const qtys = [2, 3, 5];
+    $('marketCardBody').innerHTML = `
+      <div style="font-size:12px;font-weight:800;color:#1F835F;">CHỌN SỐ LƯỢNG NHẬP (Vốn còn: ¥${state.money - ms.cart.reduce((s, c) => s + c.totalCost, 0)})</div>
+      <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0;">
+        ${renderItemIcon(item.id, 44)}
+        <div style="text-align:left;">
+          <div class="zh" style="font-size:22px;font-weight:900;">${item.hz} <span style="font-size:14px;color:#1F835F;">${item.py}</span></div>
+          <div style="font-size:12px;color:var(--muted);">Giá sỉ: ¥${unitCost}/${item.mw} · Bán lẻ: ¥${item.price}</div>
+        </div>
+      </div>
+      <div class="qty-row" style="justify-content:center;" id="qtyChoices">
+        ${qtys
+          .map((q) => {
+            const qz = qtyToChinese(q);
+            const total = q * unitCost;
+            return `<button type="button" class="qty-btn" data-qty="${q}">
+              <strong class="zh">${qz.hz}${item.mw}</strong>
+              <div>${qz.py} ${item.mwPy}</div>
+              <span>×${q} · ¥${total}</span>
+            </button>`;
+          })
+          .join('')}
+      </div>`;
+
+    $('qtyChoices')
+      .querySelectorAll('[data-qty]')
+      .forEach((btn) => {
+        btn.onclick = () => {
+          const q = Number(btn.dataset.qty);
+          const totalCost = q * unitCost;
+          const remainingMoney = state.money - ms.cart.reduce((s, c) => s + c.totalCost, 0);
+          if (totalCost > remainingMoney && q > 2) {
+            showToast('Tiền vốn sắp hết rồi, chọn gói nhỏ hơn nhé!');
+            sound.play('wrong');
+            return;
+          }
+          sound.play('coin');
+          const qz = qtyToChinese(q);
+          sound.speak(`${qz.hz}${item.mw}${item.hz}`);
+          if (isNew) ms.newWordsCount++;
+          ms.cart.push({ id: item.id, qty: q, unitCost, totalCost, isNew });
+          ms.idx++;
+          ms.step = 'flash';
+          renderMarketStep();
+        };
+      });
+  }
+}
+
+function showMarketReceipt() {
+  const ms = marketSession;
+  $('marketWorkArea').classList.add('hidden');
+  $('marketReceipt').classList.remove('hidden');
+
+  const grandTotal = ms.cart.reduce((s, c) => s + c.totalCost, 0);
+  $('receiptDayLabel').textContent = `PHIẾU NHẬP HÀNG · 第${state.day}天`;
+  $('receiptNewWords').textContent = String(ms.newWordsCount || ms.cart.length);
+  $('receiptTotal').textContent = `¥${grandTotal}`;
+  $('receiptList').innerHTML = ms.cart
+    .map((c) => {
+      const item = ITEM_MAP[c.id];
+      return `<div class="receipt-row">
+        <div style="display:flex;align-items:center;gap:6px;">
+          ${renderItemIcon(c.id, 24)}
+          <strong class="zh">${item.hz}</strong>
+          <span style="color:#1F835F;font-size:11px;">${item.py}</span>
+          <span style="color:var(--muted);font-size:11px;">${item.vi}</span>
+        </div>
+        <strong>×${c.qty} · ¥${c.totalCost}</strong>
+      </div>`;
+    })
+    .join('');
+
+  $('btnTakeHome').onclick = () => {
+    sound.play('register');
+    state.money = Math.max(0, state.money - grandTotal);
+    for (const c of ms.cart) {
+      state.inventory[c.id] = (state.inventory[c.id] || 0) + c.qty;
+      learnWord(c.id, false);
+    }
+    state.phase = 'afternoon';
+    persistState();
+    openStreet(1010);
+    showToast('Đã mang hàng về tiệm! Bấm vào tiệm để mở cửa đón khách nhé.');
+  };
+}
+
+// ---------- Screen 5: Shop Interior & Checkout Mini-Game ----------
+function openShop() {
+  showScreen('scrShop');
+  $('shopKeeper').innerHTML = renderAvatar(state.avatar, { size: 78 });
+  $('shopCounterName').textContent = state.shopName || 'Tiệm của bạn';
+  $('checkoutOverlay').classList.add('hidden');
+  $('thiefAlert').classList.add('hidden');
+  $('regScreen').textContent = '¥ ----';
+
+  const baseQuota = Math.min(14, 8 + state.day * 2);
+  const quota = baseQuota + (hasRobotBuff('vipTraffic') ? 3 : 0);
+  shopSession = {
+    quota,
+    served: 0,
+    lost: 0,
+    revenue: 0,
+    tips: 0,
+    cogs: 0,
+    repGain: 0,
+    minute: 9 * 60, // 9:00
+    queue: [],
+    activeCust: null,
+    hintUsed: false,
+    thiefSpawned: false,
+    closed: false,
+  };
+
+  renderShelves();
+  updateShopClock();
+  spawnNextCustomer();
+}
+
+function renderShelves() {
+  const stockedIds = Object.keys(state.inventory).filter((id) => state.inventory[id] > 0 || state.vocab[id]);
+  const coldIds = stockedIds.filter((id) => ITEM_MAP[id]?.cold).slice(0, 6);
+  const dryIds = stockedIds.filter((id) => !ITEM_MAP[id]?.cold);
+  const hotIds = dryIds.slice(0, 4);
+  const newIds = dryIds.slice(4, 8);
+
+  const renderSlot = (id) => {
+    const item = ITEM_MAP[id];
+    const qty = state.inventory[id] || 0;
+    return `
+      <button type="button" class="shelf-item ${qty <= 0 ? 'empty' : ''}" data-sid="${id}" title="${item.hz} (${item.py})">
+        <span class="shelf-qty">${qty}</span>
+        <div>${renderItemIcon(id, 30)}</div>
+        <span class="shelf-label zh">${item.hz}</span>
+      </button>`;
+  };
+
+  $('shelfHot').innerHTML = hotIds.map(renderSlot).join('') || '<div style="font-size:11px;color:#FFF8EA;padding:12px;">Trống</div>';
+  $('shelfNew').innerHTML = newIds.map(renderSlot).join('') || '<div style="font-size:11px;color:#FFF8EA;padding:12px;">Trống</div>';
+  $('shelfCold').innerHTML = coldIds.map(renderSlot).join('') || '<div style="font-size:11px;color:#6B4A3A;padding:12px;">Trống</div>';
+
+  document.querySelectorAll('.shelf-item').forEach((btn) => {
+    btn.onclick = () => onShelfClick(btn.dataset.sid);
+  });
+}
+
+function updateShopClock() {
+  if (!shopSession) return;
+  const h = Math.floor(shopSession.minute / 60);
+  const m = shopSession.minute % 60;
+  const hh = String(h).padStart(2, '0');
+  const mm = String(m).padStart(2, '0');
+  $('hudShopClock').textContent = `${hh}:${mm} · Đã bán ${shopSession.served}/${shopSession.quota}`;
+  $('btnShopSpeed').textContent = `×${shopSpeed}`;
+}
+
+function buildCustomerOrder() {
+  const stocked = Object.keys(state.inventory).filter((id) => state.inventory[id] > 0);
+  const learned = Object.keys(state.vocab);
+  // 85% order something in stock, 15% order a learned item (might be out of stock!)
+  let itemId;
+  if (stocked.length > 0 && (Math.random() < 0.85 || learned.length === 0)) {
+    itemId = stocked[Math.floor(Math.random() * stocked.length)];
+  } else if (learned.length > 0) {
+    itemId = learned[Math.floor(Math.random() * learned.length)];
+  } else {
+    itemId = 'apple';
+  }
+
+  const item = ITEM_MAP[itemId];
+  const stock = state.inventory[itemId] || 0;
+  const qty = stock >= 2 && Math.random() < 0.45 ? 2 : 1;
+  const tpl = ORDER_TEMPLATES[Math.floor(Math.random() * ORDER_TEMPLATES.length)];
+  const qz = qtyToChinese(qty);
+  const cust = CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)];
+
+  return {
+    cust,
+    itemId,
+    item,
+    qty,
+    hz: tpl.hz(qz.hz, item.mw, item.hz),
+    py: tpl.py(qz.py, item.mwPy, item.py),
+    vi: tpl.vi(qty, item.vi),
+    totalPrice: qty * item.price,
+    totalCost: qty * item.cost,
+  };
+}
+
+function spawnNextCustomer() {
+  if (!shopSession || shopSession.closed) return;
+
+  if (shopSession.served + shopSession.lost >= shopSession.quota) {
+    finishShopDay();
+    return;
+  }
+
+  // Optional Thief Event in Stage 1 around customer 3-5
+  if (!state.guardHired && !shopSession.thiefSpawned && shopSession.served >= 2 && Math.random() < 0.32) {
+    triggerThiefEvent();
+    return;
+  }
+
+  const order = buildCustomerOrder();
+  shopSession.activeCust = order;
+  shopSession.hintUsed = false;
+
+  // Render waiting customers visually (active + 2 browsing neighbors)
+  const neighbors = shuffle(CUSTOMERS.filter((c) => c.id !== order.cust.id)).slice(0, 2);
+  const line = [order.cust, neighbors[0], neighbors[1]];
+  $('shopCustomers').innerHTML = line
+    .map(
+      (c, idx) => `
+      <div class="cust-slot ${idx === 0 ? 'active' : ''}" style="opacity:${idx === 0 ? 1 : 0.78};">
+        <div class="cust-nameplate zh">${c.regular ? '❤ ' : ''}${c.name}</div>
+        ${renderCustomer(c, { size: idx === 0 ? 74 : 62 })}
+      </div>`
+    )
+    .join('');
+
+  // Populate order card
+  const lvlObj = LEVELS.find((l) => l.id === state.level) || LEVELS[0];
+  $('orderCustName').textContent = `${order.cust.regular ? '❤ Khách quen · ' : ''}${order.cust.name} (${order.cust.vi})`;
+  $('orderHz').textContent = order.hz;
+  $('orderPy').textContent = order.py;
+  $('orderPy').classList.toggle('hidden', !lvlObj.showPinyin);
+  $('orderVi').textContent = order.vi;
+  $('orderVi').classList.add('hidden');
+  $('orderCard').classList.remove('hidden');
+  $('orderHintBar').classList.remove('hidden');
+
+  sound.speak(order.hz);
+}
+
+function triggerThiefEvent() {
+  shopSession.thiefSpawned = true;
+  $('orderCard').classList.add('hidden');
+  $('orderHintBar').classList.add('hidden');
+  $('thiefSvg').innerHTML = renderCustomer(null, { size: 56, thief: true });
+  $('thiefAlert').classList.remove('hidden');
+  sound.play('thief');
+
+  clearTimeout(thiefTimeout);
+  thiefTimeout = setTimeout(() => {
+    $('thiefAlert').classList.add('hidden');
+    state.money = Math.max(0, state.money - 15);
+    shopSession.lost++;
+    updateHud();
+    showToast('Ôi không! Kẻ trộm chạy thoát mất ¥15! (Lên GĐ2 thuê Anh Hổ bảo vệ nhé)');
+    spawnNextCustomer();
+  }, 5500);
+
+  $('btnCatchThief').onclick = () => {
+    clearTimeout(thiefTimeout);
+    $('thiefAlert').classList.add('hidden');
+    sound.speak('站住！');
+    sound.play('correct');
+    shopSession.repGain += 15;
+    state.rep += 15;
+    updateHud();
+    showToast('站住！Bắt gọn kẻ trộm! +15 Uy tín!');
+    setTimeout(spawnNextCustomer, 600);
+  };
+}
+
+function onShelfClick(itemId) {
+  if (!shopSession || !shopSession.activeCust) return;
+  const ord = shopSession.activeCust;
+
+  if (itemId !== ord.itemId) {
+    sound.play('wrong');
+    const clicked = ITEM_MAP[itemId];
+    showToast(`Không phải món này (${clicked.hz} · ${clicked.vi}). Nghe lại câu khách gọi nhé!`);
+    $('orderCard').classList.add('shake');
+    setTimeout(() => $('orderCard').classList.remove('shake'), 380);
+    return;
+  }
+
+  const stock = state.inventory[itemId] || 0;
+  if (stock < ord.qty) {
+    sound.play('wrong');
+    showToast(`Món này không đủ ${ord.qty} cái! Bấm "没有了 · Hết hàng" nhé.`);
+    return;
+  }
+
+  // Correct shelf item! Deduct stock and launch Checkout Number-Reading Mini-Game
+  state.inventory[itemId] = stock - ord.qty;
+  state.soldCounts[itemId] = (state.soldCounts[itemId] || 0) + ord.qty;
+  learnWord(itemId, ord.cust.regular);
+  renderShelves();
+  sound.play('coin');
+  openCheckoutMiniGame(ord);
+}
+
+function openCheckoutMiniGame(ord) {
+  $('orderCard').classList.add('hidden');
+  $('orderHintBar').classList.add('hidden');
+  $('checkoutOverlay').classList.remove('hidden');
+  $('checkoutPrice').textContent = `¥${ord.totalPrice}`;
+  $('regScreen').textContent = `¥ ${ord.totalPrice}`;
+
+  const options = generatePriceOptions(ord.totalPrice);
+  const choicesEl = $('checkoutChoices');
+  choicesEl.innerHTML = options
+    .map(
+      (opt, i) => `
+      <button type="button" class="quiz-opt" data-pidx="${i}">
+        <div class="zh" style="font-size:18px;font-weight:900;">${opt.hz}</div>
+        <div style="font-size:11.5px;color:#1F835F;font-weight:700;">${opt.py}</div>
+      </button>`
+    )
+    .join('');
+
+  sound.speak('多少钱？');
+
+  const extraMs = hasRobotBuff('extraCheckoutTime') ? 4000 : 0;
+  const totalMs = (shopSpeed === 2 ? 5500 : 8500) + extraMs;
+  const start = performance.now();
+  let finished = false;
+
+  clearInterval(checkoutTimer);
+  checkoutTimer = setInterval(() => {
+    const pct = Math.max(0, 100 - ((performance.now() - start) / totalMs) * 100);
+    $('checkoutTimerFill').style.width = `${pct}%`;
+    if (pct <= 0) {
+      clearInterval(checkoutTimer);
+    }
+  }, 60);
+
+  const settleSale = (fastBonus) => {
+    if (finished) return;
+    finished = true;
+    clearInterval(checkoutTimer);
+
+    let tip = !shopSession.hintUsed && fastBonus ? 3 + Math.floor(Math.random() * 4) : 0;
+    if (tip > 0 && hasPetBuff('tipBoost')) tip = Math.ceil(tip * 1.25);
+    let rev = ord.totalPrice;
+    if (hasRobotBuff('vipTraffic')) rev = Math.ceil(rev * 1.35);
+    let repEarned = tip > 0 ? 12 : 8;
+    if (hasPetBuff('repBoost')) repEarned = Math.ceil(repEarned * 1.25);
+
+    shopSession.served++;
+    shopSession.revenue += rev;
+    shopSession.tips += tip;
+    shopSession.cogs += ord.totalCost;
+    shopSession.repGain += repEarned;
+    shopSession.minute += Math.round(520 / shopSession.quota);
+
+    state.money += rev + tip;
+    state.rep += repEarned;
+    state.stars = Math.min(5.0, +(state.stars + (tip > 0 ? 0.08 : 0.03)).toFixed(2));
+    updateHud();
+    updateShopClock();
+
+    showToast(tip > 0 ? `Chuẩn xác! +¥${rev} & tip +¥${tip}!` : `Đã bán +¥${rev}!`);
+
+    setTimeout(() => {
+      $('checkoutOverlay').classList.add('hidden');
+      spawnNextCustomer();
+    }, 520);
+  };
+
+  choicesEl.querySelectorAll('[data-pidx]').forEach((btn) => {
+    btn.onclick = () => {
+      const opt = options[Number(btn.dataset.pidx)];
+      if (opt.correct) {
+        btn.classList.add('right');
+        sound.play('register');
+        sound.speak(opt.hz);
+        const elapsed = performance.now() - start;
+        settleSale(elapsed < totalMs);
+      } else {
+        btn.classList.add('wrong', 'shake');
+        btn.disabled = true;
+        shopSession.hintUsed = true; // wrong read forfeits tip
+        sound.play('wrong');
+      }
+    };
+  });
+}
+
+function handleOutOfStock() {
+  if (!shopSession || !shopSession.activeCust) return;
+  const ord = shopSession.activeCust;
+  const stock = state.inventory[ord.itemId] || 0;
+
+  sound.speak('没有了。');
+  if (stock >= ord.qty) {
+    // Player had stock but sent customer away!
+    shopSession.lost++;
+    state.stars = Math.max(1.0, +(state.stars - 0.1).toFixed(2));
+    sound.play('wrong');
+    showToast(`Trên kệ vẫn còn ${ord.item.hz} mà! Khách hơi tiếc...`);
+  } else {
+    shopSession.served++;
+    shopSession.repGain += 4;
+    state.rep += 4;
+    sound.play('click');
+    showToast('Báo hết hàng lịch sự (没有了) · Khách hẹn mai quay lại!');
+  }
+  shopSession.minute += Math.round(480 / shopSession.quota);
+  updateHud();
+  updateShopClock();
+  setTimeout(spawnNextCustomer, 480);
+}
+
+function finishShopDay() {
+  if (!shopSession) return;
+  shopSession.closed = true;
+  clearInterval(checkoutTimer);
+  clearTimeout(thiefTimeout);
+  persistState();
+  openLedger();
+}
+
+// ---------- Screen 6: End-of-Day Ledger ----------
+function openLedger() {
+  showScreen('scrLedger');
+  const s = shopSession || { revenue: 0, tips: 0, cogs: 0, lost: 0, repGain: 0, served: 0, quota: 10 };
+  const profit = s.revenue + s.tips - s.cogs;
+
+  $('ledgerDayLabel').textContent = `Sổ cuối ngày · 第${state.day}天`;
+  $('lgRev').textContent = `+¥${s.revenue}`;
+  $('lgTip').textContent = `+¥${s.tips}`;
+  $('lgCost').textContent = `-¥${s.cogs}`;
+  $('lgLost').textContent = `${s.lost} khách`;
+  $('lgProfit').textContent = `${profit >= 0 ? '+' : ''}¥${profit}`;
+  $('lgProfit').style.color = profit >= 0 ? '#1F835F' : 'var(--red)';
+
+  $('lgRepGain').textContent = `+${s.repGain}`;
+  const targetRep = state.stage === 1 ? 700 : 1800;
+  $('lgRepTotal').textContent = `Tổng ${state.rep}/${targetRep}`;
+  $('lgCusts').textContent = `${s.served}/${s.quota}`;
+
+  const vocabVals = Object.values(state.vocab);
+  const seen = vocabVals.filter((v) => v.level === 1).length;
+  const recog = vocabVals.filter((v) => v.level === 2).length;
+  const mastered = vocabVals.filter((v) => v.level === 3).length;
+  $('lgWordsRatio').textContent = `${vocabVals.length}/${ITEMS.length} từ`;
+  $('lgWordsFill').style.width = `${Math.round((vocabVals.length / ITEMS.length) * 100)}%`;
+  $('lgSrsLine').textContent = `Gặp ${seen} · Nhận ra ${recog} · Thuộc ${mastered}`;
+}
+
+// ---------- Screen 7: Scratch Card Gift ----------
+function openGift() {
+  showScreen('scrGift');
+  const prize = SCRATCH_PRIZES[Math.floor(Math.random() * SCRATCH_PRIZES.length)];
+  giftSession = { prize, claimed: false };
+
+  $('giftPrizeTitle').textContent = prize.title;
+  $('giftPrizeDesc').textContent = prize.desc;
+  $('scratchHint').textContent = 'Dùng chuột hoặc tay cào lớp giấy đỏ nhé!';
+
+  const words = state.todayWords.length > 0 ? state.todayWords : Object.keys(state.vocab).slice(0, 6);
+  $('giftWordCount').textContent = `${words.length} từ`;
+  $('giftWordChips').innerHTML = words
+    .map((id) => {
+      const it = ITEM_MAP[id];
+      return it ? `<div class="gift-chip"><strong class="zh">${it.hz}</strong> <span style="color:#1F835F;">${it.py}</span></div>` : '';
+    })
+    .join('');
+
+  initScratchCanvas();
+}
+
+function initScratchCanvas() {
+  const canvas = $('scratchCanvas');
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#C83430';
+  ctx.fillRect(0, 0, w, h);
+
+  // Decorative festive stars/snowflakes on red foil
+  ctx.fillStyle = 'rgba(255, 224, 130, 0.35)';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText('✦', 22, 34);
+  ctx.fillText('福', 94, 82);
+  ctx.fillText('✦', 168, 42);
+  ctx.fillText('✦', 44, 126);
+  ctx.fillText('✦', 154, 122);
+
+  let drawing = false;
+  let strokes = 0;
+
+  const scratchAt = (clientX, clientY) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = ((clientX - rect.left) / rect.width) * w;
+    const y = ((clientY - rect.top) / rect.height) * h;
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath();
+    ctx.arc(x, y, 20, 0, Math.PI * 2);
+    ctx.fill();
+    strokes++;
+    if (strokes > 14 && !giftSession.claimed) {
+      revealGiftPrize();
+    }
+  };
+
+  canvas.onpointerdown = (e) => {
+    drawing = true;
+    canvas.setPointerCapture(e.pointerId);
+    scratchAt(e.clientX, e.clientY);
+  };
+  canvas.onpointermove = (e) => {
+    if (drawing) scratchAt(e.clientX, e.clientY);
+  };
+  canvas.onpointerup = () => { drawing = false; };
+  canvas.onpointercancel = () => { drawing = false; };
+}
+
+function revealGiftPrize() {
+  if (!giftSession || giftSession.claimed) return;
+  giftSession.claimed = true;
+  const canvas = $('scratchCanvas');
+  canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+
+  const { prize } = giftSession;
+  state.money += prize.money;
+  state.rep += prize.rep;
+  sound.play('fanfare');
+  $('scratchHint').textContent = `🎉 Đã nhận: ${prize.title}!`;
+  updateHud();
+  persistState();
+}
+
+function advanceToNextMorning() {
+  if (giftSession && !giftSession.claimed) {
+    revealGiftPrize();
+  }
+  state.day += 1;
+  state.phase = 'morning';
+  state.todayWords = [];
+  if (hasPetBuff('dailyLuck')) {
+    state.money += 30;
+  }
+  persistState();
+  openStreet(1010);
+
+  if (state.day === 2 && !currentUser) {
+    openAuthModal('save');
+  } else {
+    showToast(
+      hasPetBuff('dailyLuck')
+        ? `Chào sáng ngày ${state.day}! Cá chép Koi mang lộc +¥30!`
+        : `Chào sáng ngày ${state.day}! Ra Chợ sỉ chọn món mới nhé.`
+    );
+  }
+}
+
+// ---------- Screen 8: Business Licenses (Văn phòng Phố Tàu) ----------
+function openLicence() {
+  showScreen('scrLicence');
+  $('licOverview').classList.remove('hidden');
+  $('licExamArena').classList.add('hidden');
+  renderLicenceView();
+}
+
+function renderLicenceView() {
+  $('licCatList').innerHTML = CATEGORIES.map((c) => {
+    const catItems = ITEMS.filter((i) => i.cat === c.id);
+    const soldUnique = catItems.filter((i) => (state.soldCounts[i.id] || 0) > 0).length;
+    return `<button type="button" class="lic-cat-btn ${licCat === c.id ? 'active' : ''}" data-lcat="${c.id}">
+      <span>${c.hz} ${c.vi}</span>
+      <span>${soldUnique}/${catItems.length}</span>
+    </button>`;
+  }).join('');
+
+  $('licCatList')
+    .querySelectorAll('[data-lcat]')
+    .forEach((b) => {
+      b.onclick = () => { licCat = b.dataset.lcat; sound.play('click'); renderLicenceView(); };
+    });
+
+  const curCat = CATEGORIES.find((c) => c.id === licCat) || CATEGORIES[0];
+  const catItems = ITEMS.filter((i) => i.cat === curCat.id);
+  const soldItems = catItems.filter((i) => (state.soldCounts[i.id] || 0) > 0);
+  $('licCatHeadline').textContent = `${curCat.vi} đã bán được: ${soldItems.length}/${catItems.length} món`;
+  $('licCatWords').textContent =
+    soldItems.length > 0 ? soldItems.map((i) => `${i.hz} (${i.vi})`).join(' · ') : 'Chưa bán món nào trong danh mục này';
+
+  $('licExamsList').innerHTML = LICENSE_EXAMS.map((ex) => {
+    const passed = state.licenses[ex.id]?.passed;
+    const locked = state.day < ex.unlockDay;
+    return `
+      <div class="lic-exam-row">
+        <div>
+          <strong style="font-size:13px;">${ex.title}</strong>
+          <div style="font-size:11px;color:var(--muted);">Ngày ${ex.unlockDay} · thi dịch 10 câu · thưởng +¥${ex.rewardMoney} &amp; +${ex.rewardRep} Uy tín</div>
+        </div>
+        ${
+          passed
+            ? `<span class="stamp-badge">已通过 Đậu (${state.licenses[ex.id].score}/10)</span>`
+            : locked
+            ? `<button type="button" class="btn btn-paper btn-sm" disabled>Mở ngày ${ex.unlockDay}</button>`
+            : `<button type="button" class="btn btn-orange btn-sm" data-exam="${ex.id}">Thi ngay ▶</button>`
+        }
+      </div>`;
+  }).join('');
+
+  $('licExamsList')
+    .querySelectorAll('[data-exam]')
+    .forEach((b) => {
+      b.onclick = () => startLicenseExam(b.dataset.exam);
+    });
+}
+
+function startLicenseExam(examId) {
+  const ex = LICENSE_EXAMS.find((e) => e.id === examId);
+  const pool = ITEMS.filter((i) => ex.cats.includes(i.cat));
+  const questions = shuffle(pool).slice(0, 10);
+  examSession = { exam: ex, questions, idx: 0, score: 0 };
+
+  $('licOverview').classList.add('hidden');
+  $('licExamArena').classList.remove('hidden');
+  renderExamQuestion();
+}
+
+function renderExamQuestion() {
+  const es = examSession;
+  if (es.idx >= es.questions.length) {
+    const passed = es.score >= 7;
+    if (passed) {
+      state.licenses[es.exam.id] = { passed: true, score: es.score };
+      state.money += es.exam.rewardMoney;
+      state.rep += es.exam.rewardRep;
+      sound.play('fanfare');
+      showToast(`🎉 Đậu giấy phép "${es.exam.title}" (${es.score}/10)! +¥${es.exam.rewardMoney} & +${es.exam.rewardRep} Uy tín!`);
+      persistState();
+      updateHud();
+    } else {
+      sound.play('wrong');
+      showToast(`Bạn đúng ${es.score}/10 câu (cần ≥7/10 để cấp phép). Ôn lại Sổ từ rồi thi tiếp nhé!`);
+    }
+    $('licExamArena').classList.add('hidden');
+    $('licOverview').classList.remove('hidden');
+    renderLicenceView();
+    return;
+  }
+
+  const item = es.questions[es.idx];
+  const distractors = shuffle(ITEMS.filter((i) => i.id !== item.id)).slice(0, 3);
+  const opts = shuffle([item, ...distractors]);
+
+  $('examProgress').textContent = `Câu ${es.idx + 1}/10 · Đúng ${es.score}`;
+  $('examIcon').innerHTML = renderItemIcon(item.id, 44);
+  $('examPrompt').textContent = item.hz;
+  $('examSub').textContent = `${item.py} — Chọn nghĩa tiếng Việt đúng`;
+  sound.speak(item.hz);
+
+  $('examChoices').innerHTML = opts
+    .map((o) => `<button type="button" class="quiz-opt" data-eid="${o.id}" style="font-weight:800;">${o.vi}</button>`)
+    .join('');
+
+  $('examChoices')
+    .querySelectorAll('[data-eid]')
+    .forEach((btn) => {
+      btn.onclick = () => {
+        const correct = btn.dataset.eid === item.id;
+        if (correct) {
+          es.score++;
+          btn.classList.add('right');
+          sound.play('correct');
+        } else {
+          btn.classList.add('wrong', 'shake');
+          sound.play('wrong');
+        }
+        $('examChoices').querySelectorAll('button').forEach((x) => (x.disabled = true));
+        setTimeout(() => {
+          es.idx++;
+          renderExamQuestion();
+        }, 550);
+      };
+    });
+}
+
+// ---------- Modals: Vocab, Auth/OTP, Settings, Tutorial, Tea, Leaderboard ----------
+let vocabCat = 'all';
+
+function openVocabModal() {
+  $('modVocab').classList.remove('hidden');
+  renderVocabModal();
+}
+
+function renderVocabModal() {
+  const learnedIds = Object.keys(state.vocab);
+  const seen = learnedIds.filter((id) => state.vocab[id].level === 1).length;
+  const recog = learnedIds.filter((id) => state.vocab[id].level === 2).length;
+  const mastered = learnedIds.filter((id) => state.vocab[id].level === 3).length;
+
+  $('vocabStats').innerHTML = `<strong>${learnedIds.length} từ đã gặp</strong> · 🟡 ${seen} Gặp · 🔵 ${recog} Nhận ra · 🟢 ${mastered} Thuộc`;
+
+  $('vocabCats').innerHTML = [
+    `<button type="button" class="lic-cat-btn ${vocabCat === 'all' ? 'active' : ''}" data-vcat="all"><span>Tất cả</span><span>${learnedIds.length}</span></button>`,
+    ...CATEGORIES.map((c) => {
+      const cnt = learnedIds.filter((id) => ITEM_MAP[id]?.cat === c.id).length;
+      if (cnt === 0) return '';
+      return `<button type="button" class="lic-cat-btn ${vocabCat === c.id ? 'active' : ''}" data-vcat="${c.id}"><span>${c.hz} ${c.vi}</span><span>${cnt}</span></button>`;
+    }),
+  ].join('');
+
+  $('vocabCats')
+    .querySelectorAll('[data-vcat]')
+    .forEach((b) => {
+      b.onclick = () => { vocabCat = b.dataset.vcat; sound.play('click'); renderVocabModal(); };
+    });
+
+  const shown = learnedIds.filter((id) => vocabCat === 'all' || ITEM_MAP[id]?.cat === vocabCat);
+  $('vocabGrid').innerHTML =
+    shown.length === 0
+      ? '<div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:32px;">Chưa có từ nào — ra Chợ sỉ nhập hàng để bắt đầu học nhé!</div>'
+      : shown
+          .map((id) => {
+            const it = ITEM_MAP[id];
+            const lvl = state.vocab[id].level;
+            return `
+              <button type="button" class="vocab-card" data-vspeak="${it.hz}">
+                <div class="srs-dots">
+                  <span class="srs-dot ${lvl >= 1 ? (lvl === 1 ? 'seen' : 'on') : ''}"></span>
+                  <span class="srs-dot ${lvl >= 2 ? 'on' : ''}"></span>
+                  <span class="srs-dot ${lvl >= 3 ? 'on' : ''}"></span>
+                </div>
+                <div>${renderItemIcon(id, 30)}</div>
+                <div class="zh" style="font-size:15px;font-weight:900;">${it.hz}</div>
+                <div style="font-size:11px;color:#1F835F;font-weight:700;">${it.py}</div>
+                <div style="font-size:11px;color:var(--muted);">${it.vi}</div>
+              </button>`;
+          })
+          .join('');
+
+  $('vocabGrid')
+    .querySelectorAll('[data-vspeak]')
+    .forEach((b) => {
+      b.onclick = () => sound.speak(b.dataset.vspeak);
+    });
+}
+
+function openAuthModal(mode = 'save') {
+  authMode = mode;
+  $('modAuth').classList.remove('hidden');
+  $('authError').textContent = '';
+  $('authStepCode').classList.add('hidden');
+  $('authDevHint').classList.add('hidden');
+
+  if (currentUser && mode !== 'restore') {
+    $('authRibbonZh').textContent = '云存档';
+    $('authRibbonVi').textContent = 'Tài khoản lưu mây';
+    $('authDesc').textContent = 'Tiệm của bạn đang được bảo vệ trên cơ sở dữ liệu SQLite.';
+    $('authStepEmail').classList.add('hidden');
+    $('authLoggedInfo').classList.remove('hidden');
+    $('authUserEmail').textContent = currentUser.email;
+  } else {
+    $('authStepEmail').classList.remove('hidden');
+    $('authLoggedInfo').classList.add('hidden');
+    if (mode === 'restore') {
+      $('authRibbonZh').textContent = '回店';
+      $('authRibbonVi').textContent = 'Về tiệm cũ';
+      $('authDesc').innerHTML = 'Nhập email bạn đã dùng để lưu tiệm. Hệ thống sẽ gửi mã OTP 6 số để khôi phục dữ liệu từ SQLite.';
+    } else {
+      $('authRibbonZh').textContent = '存档';
+      $('authRibbonVi').textContent = 'Lưu tiệm lên mây';
+      $('authDesc').innerHTML = 'Nhập email để lưu tiệm vĩnh viễn vào SQLite và nhận ngay lì xì <strong style="white-space:nowrap;">+¥50!</strong>';
+    }
+    $('authEmailInput').focus();
+  }
+}
+
+async function handleSendOtp() {
+  const email = $('authEmailInput').value.trim();
+  $('authError').textContent = '';
+  if (!email) {
+    $('authError').textContent = 'Vui lòng nhập email của bạn.';
+    return;
+  }
+  $('btnSendOtp').disabled = true;
+  try {
+    const res = await api.requestOtp(email, authMode);
+    pendingOtpEmail = res.email;
+    $('authStepCode').classList.remove('hidden');
+    if (res.devCode) {
+      $('authDevHint').classList.remove('hidden');
+      $('authDevHint').innerHTML = `🔧 Chế độ local dev (chưa cấu hình SMTP): Mã OTP của bạn là <strong style="font-size:16px;letter-spacing:2px;color:#D83232;">${res.devCode}</strong>`;
+      $('authCodeInput').value = res.devCode;
+    } else {
+      $('authDevHint').classList.remove('hidden');
+      $('authDevHint').textContent = res.message;
+    }
+    $('authCodeInput').focus();
+    sound.play('click');
+  } catch (err) {
+    $('authError').textContent = err.message;
+    sound.play('wrong');
+  } finally {
+    $('btnSendOtp').disabled = false;
+  }
+}
+
+async function handleVerifyOtp() {
+  const code = $('authCodeInput').value.trim();
+  $('authError').textContent = '';
+  $('btnVerifyOtp').disabled = true;
+  try {
+    const overwrite = authMode === 'save' && state.onboardDone;
+    const res = await api.verifyOtp(pendingOtpEmail, code, overwrite ? state : null, overwrite);
+    currentUser = res.user;
+
+    if (authMode === 'restore' && res.state) {
+      state = {
+        ...createDefaultState(),
+        ...res.state,
+        avatar: { ...createDefaultState().avatar, ...(res.state.avatar || {}) },
+      };
+      persistState(false);
+      $('modAuth').classList.add('hidden');
+      sound.play('fanfare');
+      showToast(`Chào mừng quay lại "${state.shopName}" · Ngày ${state.day}!`);
+      openStreet(1010);
+      return;
+    }
+
+    if (!state.cloudBonusClaimed && state.onboardDone) {
+      state.cloudBonusClaimed = true;
+      state.money += 50;
+      showToast('☁ Đã lưu tiệm lên SQLite & nhận lì xì +¥50!');
+    } else {
+      showToast('☁ Đã kết nối & đồng bộ tiệm thành công!');
+    }
+    persistState(true);
+    updateHud();
+    sound.play('fanfare');
+    $('modAuth').classList.add('hidden');
+  } catch (err) {
+    $('authError').textContent = err.message;
+    sound.play('wrong');
+  } finally {
+    $('btnVerifyOtp').disabled = false;
+  }
+}
+
+function openTeaModal() {
+  $('modTea').classList.remove('hidden');
+  if (state.guardHired) {
+    $('teaBody').innerHTML =
+      '<strong>Anh Hổ (虎哥):</strong> "Yên tâm nhé chủ tiệm! Có tôi đứng canh trước cửa, đám trộm vặt không dám bén mảng đâu!"';
+    $('teaActions').innerHTML = `<button type="button" class="btn btn-mint btn-sm" data-close="modTea">Cảm ơn Anh Hổ!</button>`;
+  } else if (state.stage < 2) {
+    $('teaBody').innerHTML =
+      '<strong>Anh Hổ (虎哥):</strong> "Tiệm nhỏ giai đoạn 1 cứ tự hô <strong>站住！</strong> (Đứng lại!) khi thấy trộm nhé! Khi nào nâng cấp lên <strong>便利店 (GĐ2)</strong>, tôi sẽ nhận làm bảo vệ cho tiệm với giá ¥120."';
+    $('teaActions').innerHTML = `<button type="button" class="btn btn-mint btn-sm" data-close="modTea">Đã hiểu!</button>`;
+  } else {
+    $('teaBody').innerHTML =
+      '<strong>Anh Hổ (虎哥):</strong> "Chúc mừng khai trương <strong>便利店</strong>! Thuê tôi trông tiệm vĩnh viễn với giá <strong>¥120</strong> — đảm bảo không bao giờ mất hàng vì trộm!"';
+    $('teaActions').innerHTML = `
+      <button type="button" class="btn btn-paper btn-sm" data-close="modTea">Để sau</button>
+      <button type="button" class="btn btn-orange btn-sm" id="btnHireGuard">Thuê Anh Hổ · ¥120</button>`;
+    $('btnHireGuard').onclick = () => {
+      if (state.money < 120) {
+        showToast('Chưa đủ ¥120 để thuê Anh Hổ!');
+        sound.play('wrong');
+        return;
+      }
+      state.money -= 120;
+      state.guardHired = true;
+      sound.play('fanfare');
+      persistState();
+      updateHud();
+      renderStreet();
+      $('modTea').classList.add('hidden');
+      showToast('🛡 Đã thuê Anh Hổ bảo vệ tiệm!');
+    };
+  }
+  $('teaActions').querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => $('modTea').classList.add('hidden')));
+}
+
+async function openLeaderboard() {
+  $('modBoard').classList.remove('hidden');
+  $('boardList').innerHTML = '<div style="text-align:center;padding:24px;color:var(--muted);">Đang tải bảng xếp hạng từ SQLite...</div>';
+  try {
+    const res = await api.leaderboard();
+    const list = res.entries || [];
+    if (list.length === 0) {
+      $('boardList').innerHTML =
+        '<div style="text-align:center;padding:24px;color:var(--muted);">Chưa có chủ tiệm nào lưu mây. Hãy bấm "☁ Lưu tiệm" để ghi danh lên bảng vàng nhé!</div>';
+      return;
+    }
+    $('boardList').innerHTML = list
+      .map(
+        (e, i) => `
+        <div class="ledger-row" style="padding:8px 10px;">
+          <span><strong>#${i + 1}</strong> ${e.shop_name} <small style="color:var(--muted);">(Ngày ${e.day} · GĐ${e.stage})</small></span>
+          <span>⭐ ${e.reputation} UT · 📚 ${e.words_learned} từ · ¥${e.money}</span>
+        </div>`
+      )
+      .join('');
+  } catch {
+    $('boardList').innerHTML = '<div style="text-align:center;padding:20px;color:var(--red);">Không tải được bảng xếp hạng.</div>';
+  }
+}
+
+function openTutorial(step = 0) {
+  tutStep = step;
+  $('modTutorial').classList.remove('hidden');
+  const steps = [
+    {
+      title: 'Bước 1/3 · Sáng: ra Chợ sỉ nhập hàng',
+      visual: `<div style="display:flex;justify-content:center;gap:12px;">${renderItemIcon('apple', 48)}${renderItemIcon('watermelon', 48)}${renderItemIcon('coffee', 48)}</div>`,
+      desc: 'Mỗi món hàng tương ứng 1 từ tiếng Trung. Nghe phát âm, trả lời trắc nghiệm và chọn số lượng theo lượng từ (个, 瓶, 杯...) để nhập hàng về tiệm.',
+    },
+    {
+      title: 'Bước 2/3 · Chiều: bán hàng ở tiệm',
+      visual: `<div style="font-size:24px;font-weight:900;" class="zh">我要一个西瓜。 🔊</div>`,
+      desc: 'Khách vào tiệm sẽ gọi món bằng tiếng Trung. Chạm đúng món trên kệ hoặc tủ lạnh; nếu hết hàng hãy bấm "没有了 · Hết hàng".',
+    },
+    {
+      title: 'Bước 3/3 · Quầy thu ngân: đọc giá nhận tip',
+      visual: `<div class="price-lcd" style="display:inline-block;font-size:22px;padding:6px 16px;">¥16 → 十六块</div>`,
+      desc: 'Chọn nhanh cách đọc giá tiếng Trung đúng trước khi hết giờ để nhận thêm tiền tip, tăng uy tín và nâng cấp tiệm!',
+    },
+  ];
+  const cur = steps[tutStep];
+  $('tutStepTitle').textContent = cur.title;
+  $('tutVisual').innerHTML = cur.visual;
+  $('tutDesc').textContent = cur.desc;
+  $('btnTutNext').textContent = tutStep < 2 ? 'Tiếp →' : 'Bắt đầu chơi!';
+}
+
+function tryUpgradeStage() {
+  const cur = STAGES.find((s) => s.stage === state.stage);
+  if (!cur || !cur.nextRep) {
+    showToast('🏆 Bạn đã đạt cấp tối đa — Tổng đại lý Phố Tàu (唐人街总店)!');
+    return;
+  }
+  if (state.rep >= cur.nextRep && state.money >= cur.nextMoney) {
+    state.money -= cur.nextMoney;
+    state.stage += 1;
+    sound.play('fanfare');
+    persistState();
+    updateHud();
+    renderStreet();
+    const nextInfo = STAGES.find((s) => s.stage === state.stage);
+    const unlockNote =
+      state.stage === 2
+        ? ' Đã mở khoá Anh Hổ & Tiệm thú cưng (宠物店)!'
+        : state.stage === 3
+        ? ' Đã mở khoá Tiệm robot (机器人店)!'
+        : ' Đỉnh cao thương gia Phố Tàu!';
+    showToast(`🎉 Nâng cấp thành công lên ${nextInfo.vi} ${nextInfo.zh} (GĐ${state.stage})!${unlockNote}`);
+  } else {
+    showToast(`Cần đủ ${cur.nextRep} Uy tín (hiện ${state.rep}) và ¥${cur.nextMoney} (hiện ¥${state.money}) để lên ${cur.nextZh}!`);
+  }
+}
+
+// ---------- Stage 2: Pet Shop (宠物店) ----------
+function openPetShop(tab = 'adopt') {
+  $('modPet').classList.remove('hidden');
+  $('tabPetAdopt').className = tab === 'adopt' ? 'btn btn-mint btn-sm' : 'btn btn-paper btn-sm';
+  $('tabPetCare').className = tab === 'care' ? 'btn btn-mint btn-sm' : 'btn btn-paper btn-sm';
+  $('tabPetAdopt').onclick = () => { sound.play('click'); openPetShop('adopt'); };
+  $('tabPetCare').onclick = () => { sound.play('click'); openPetShop('care'); };
+
+  const body = $('petModalBody');
+  const unlocked = state.stage >= 2;
+
+  if (tab === 'adopt') {
+    body.innerHTML = `
+      ${!unlocked ? '<div class="otp-box" style="margin:0 0 8px;">🔒 Nâng cấp tiệm lên <strong>便利店 (GĐ2)</strong> để nhận nuôi thú cưng! Bạn có thể bấm từng bé để nghe phát âm tiếng Trung trước.</div>' : ''}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        ${PETS.map((p) => {
+          const owned = (state.pets || []).includes(p.id);
+          return `
+            <div class="panel" style="padding:10px 12px;border-width:2.5px;border-radius:14px;display:flex;flex-direction:column;justify-content:space-between;gap:6px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span style="font-size:28px;">${p.emoji}</span>
+                  <div>
+                    <div class="zh" style="font-size:16px;font-weight:900;">${p.hz} <span style="font-size:12px;color:#1F835F;">${p.py}</span></div>
+                    <div style="font-size:12px;font-weight:700;color:var(--muted);">${p.vi}</div>
+                  </div>
+                </div>
+                <button type="button" class="speak-btn" data-pspeak="${p.hz}">🔊</button>
+              </div>
+              <div style="font-size:11.5px;background:var(--mintl);padding:4px 8px;border-radius:8px;font-weight:700;color:#155E45;">✨ ${p.buff}</div>
+              <div style="text-align:right;">
+                ${
+                  owned
+                    ? '<span class="stamp-badge" style="background:#228B67;">✓ Đang đồng hành</span>'
+                    : `<button type="button" class="btn btn-orange btn-sm" data-buypet="${p.id}" ${!unlocked ? 'disabled' : ''}>Nhận nuôi · ¥${p.price}</button>`
+                }
+              </div>
+            </div>`;
+        }).join('')}
+      </div>`;
+
+    body.querySelectorAll('[data-pspeak]').forEach((b) => (b.onclick = () => sound.speak(b.dataset.pspeak)));
+    body.querySelectorAll('[data-buypet]').forEach((b) => {
+      b.onclick = () => {
+        const pet = PETS.find((p) => p.id === b.dataset.buypet);
+        if (!pet || state.money < pet.price) {
+          sound.play('wrong');
+          showToast('Chưa đủ tiền để nhận nuôi bé này!');
+          return;
+        }
+        state.money -= pet.price;
+        state.pets = [...(state.pets || []), pet.id];
+        sound.play('fanfare');
+        sound.speak(pet.hz);
+        updateHud();
+        persistState();
+        showToast(`🐾 Đã đón ${pet.vi} (${pet.hz}) về tiệm! ${pet.buff}`);
+        openPetShop('adopt');
+      };
+    });
+  } else {
+    if (!unlocked) {
+      body.innerHTML = '<div style="text-align:center;padding:30px;color:var(--muted);">🔒 Mở khoá ở Giai đoạn 2 (便利店) để chơi mini-game chăm thú học từ mỗi ngày!</div>';
+      return;
+    }
+    if (state.lastPetCareDay === state.day) {
+      body.innerHTML = '<div style="text-align:center;padding:30px;font-weight:700;color:#1F835F;">✅ Hôm nay bạn đã chăm thú xong rồi! Mai quay lại chơi tiếp nhé.</div>';
+      return;
+    }
+    const q = PET_CARE_QUIZZES[Math.floor(Math.random() * PET_CARE_QUIZZES.length)];
+    const opts = shuffle(q.opts);
+    body.innerHTML = `
+      <div style="text-align:center;padding:8px;">
+        <div style="font-size:12px;font-weight:800;color:#C45A00;">CHĂM THÚ HỌC CỤM TỪ · THƯỞNG +¥25 &amp; +20 UY TÍN</div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin:10px 0 4px;">
+          <span class="zh" style="font-size:28px;font-weight:900;">${q.hz}</span>
+          <button type="button" class="speak-btn" id="btnPetCareSpeak">🔊</button>
+        </div>
+        <div style="font-size:14px;color:#1F835F;font-weight:800;margin-bottom:10px;">${q.py}</div>
+        <div class="quiz-grid" style="margin:0 auto;" id="petCareOpts">
+          ${opts.map((o) => `<button type="button" class="quiz-opt" data-pc="${o}" style="font-weight:800;">${o}</button>`).join('')}
+        </div>
+      </div>`;
+    sound.speak(q.hz);
+    $('btnPetCareSpeak').onclick = () => sound.speak(q.hz);
+    $('petCareOpts')
+      .querySelectorAll('[data-pc]')
+      .forEach((btn) => {
+        btn.onclick = () => {
+          if (btn.dataset.pc === q.vi) {
+            btn.classList.add('right');
+            state.lastPetCareDay = state.day;
+            state.money += 25;
+            state.rep += 20;
+            sound.play('fanfare');
+            updateHud();
+            persistState();
+            showToast(`🐾 Chính xác! "${q.hz}" = ${q.vi}. Nhận +¥25 & +20 Uy tín!`);
+            setTimeout(() => openPetShop('care'), 650);
+          } else {
+            btn.classList.add('wrong', 'shake');
+            btn.disabled = true;
+            sound.play('wrong');
+          }
+        };
+      });
+  }
+}
+
+// ---------- Stage 3: Robot Shop (机器人店) ----------
+function openRobotShop(tab = 'buy') {
+  $('modRobot').classList.remove('hidden');
+  $('tabRobotBuy').className = tab === 'buy' ? 'btn btn-mint btn-sm' : 'btn btn-paper btn-sm';
+  $('tabRobotTrain').className = tab === 'train' ? 'btn btn-mint btn-sm' : 'btn btn-paper btn-sm';
+  $('tabRobotBuy').onclick = () => { sound.play('click'); openRobotShop('buy'); };
+  $('tabRobotTrain').onclick = () => { sound.play('click'); openRobotShop('train'); };
+
+  const body = $('robotModalBody');
+  const unlocked = state.stage >= 3;
+
+  if (tab === 'buy') {
+    body.innerHTML = `
+      ${!unlocked ? '<div class="otp-box" style="margin:0 0 8px;">🔒 Nâng cấp tiệm lên <strong>大超市 (GĐ3)</strong> để trang bị Robot AI! Bạn có thể bấm loa nghe từ vựng công nghệ trước.</div>' : ''}
+      <div style="display:flex;flex-direction:column;gap:9px;">
+        ${ROBOTS.map((r) => {
+          const owned = (state.robots || []).includes(r.id);
+          return `
+            <div class="panel" style="padding:10px 14px;border-width:2.5px;border-radius:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span style="font-size:30px;">${r.emoji}</span>
+                <div>
+                  <div class="zh" style="font-size:16px;font-weight:900;">${r.hz} <span style="font-size:12px;color:#1F835F;">${r.py}</span> · <span style="font-size:13px;">${r.vi}</span></div>
+                  <div style="font-size:12px;color:#155E45;font-weight:700;margin-top:2px;">⚡ ${r.buff}</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <button type="button" class="speak-btn" data-rspeak="${r.hz}">🔊</button>
+                ${
+                  owned
+                    ? '<span class="stamp-badge" style="background:#228B67;">✓ Đang chạy</span>'
+                    : `<button type="button" class="btn btn-orange btn-sm" data-buybot="${r.id}" ${!unlocked ? 'disabled' : ''}>Mua · ¥${r.price}</button>`
+                }
+              </div>
+            </div>`;
+        }).join('')}
+      </div>`;
+
+    body.querySelectorAll('[data-rspeak]').forEach((b) => (b.onclick = () => sound.speak(b.dataset.rspeak)));
+    body.querySelectorAll('[data-buybot]').forEach((b) => {
+      b.onclick = () => {
+        const bot = ROBOTS.find((r) => r.id === b.dataset.buybot);
+        if (!bot || state.money < bot.price) {
+          sound.play('wrong');
+          showToast('Chưa đủ tiền để mua Robot này!');
+          return;
+        }
+        state.money -= bot.price;
+        state.robots = [...(state.robots || []), bot.id];
+        sound.play('fanfare');
+        sound.speak(bot.hz);
+        updateHud();
+        persistState();
+        showToast(`🤖 Đã kích hoạt ${bot.vi}! ${bot.buff}`);
+        openRobotShop('buy');
+      };
+    });
+  } else {
+    if (!unlocked) {
+      body.innerHTML = '<div style="text-align:center;padding:30px;color:var(--muted);">🔒 Mở khoá ở Giai đoạn 3 (大超市) để luyện nghe câu giao tiếp HSK 3–4 với Robot AI!</div>';
+      return;
+    }
+    if (state.lastRobotTrainDay === state.day) {
+      body.innerHTML = '<div style="text-align:center;padding:30px;font-weight:700;color:#1F835F;">✅ Hôm nay bạn đã hoàn thành bài luyện câu với Robot! Mai quay lại nhé.</div>';
+      return;
+    }
+    const q = ROBOT_TRAINING_SENTENCES[Math.floor(Math.random() * ROBOT_TRAINING_SENTENCES.length)];
+    const opts = shuffle(q.opts);
+    body.innerHTML = `
+      <div style="text-align:center;padding:6px;">
+        <div style="font-size:12px;font-weight:800;color:#C45A00;">LUYỆN NGHE CÂU GIAO TIẾP HSK 3–4 · THƯỞNG +¥40 &amp; +30 UY TÍN</div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin:10px 0 4px;">
+          <span class="zh" style="font-size:22px;font-weight:900;">${q.hz}</span>
+          <button type="button" class="speak-btn" id="btnRobSpeak">🔊</button>
+        </div>
+        <div style="font-size:13px;color:#1F835F;font-weight:800;margin-bottom:10px;">${q.py}</div>
+        <div class="quiz-grid" style="margin:0 auto;max-width:540px;" id="robOpts">
+          ${opts.map((o) => `<button type="button" class="quiz-opt" data-rc="${o}" style="font-weight:700;font-size:12.5px;">${o}</button>`).join('')}
+        </div>
+      </div>`;
+    sound.speak(q.hz);
+    $('btnRobSpeak').onclick = () => sound.speak(q.hz);
+    $('robOpts')
+      .querySelectorAll('[data-rc]')
+      .forEach((btn) => {
+        btn.onclick = () => {
+          if (btn.dataset.rc === q.vi) {
+            btn.classList.add('right');
+            state.lastRobotTrainDay = state.day;
+            state.money += 40;
+            state.rep += 30;
+            sound.play('fanfare');
+            updateHud();
+            persistState();
+            showToast(`🤖 Xuất sắc! Nhận +¥40 & +30 Uy tín!`);
+            setTimeout(() => openRobotShop('train'), 650);
+          } else {
+            btn.classList.add('wrong', 'shake');
+            btn.disabled = true;
+            sound.play('wrong');
+          }
+        };
+      });
+  }
+}
+
+// ---------- Wire Up Global Events ----------
+function bindEvents() {
+  window.addEventListener('resize', updateStageScale);
+  updateStageScale();
+
+  // Unlock AudioContext reliably on any user interaction
+  const unlockAudio = () => {
+    sound.ensureCtx();
+  };
+  document.addEventListener('pointerdown', unlockAudio);
+  document.addEventListener('click', unlockAudio);
+  document.addEventListener('keydown', unlockAudio);
+
+  // Keyboard navigation on street
+  window.addEventListener('keydown', (e) => {
+    if (activeScreen !== 'scrStreet' || !$('catTalk').classList.contains('hidden')) return;
+    if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') walkDelta(-160);
+    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') walkDelta(160);
+  });
+
+  // Close modal buttons
+  document.querySelectorAll('[data-close]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      sound.play('click');
+      $(btn.dataset.close).classList.add('hidden');
+    });
+  });
+
+  // Welcome
+  $('btnStartNew').onclick = () => {
+    sound.play('click');
+    if (state.onboardDone) openStreet(1010);
+    else openCreator();
+  };
+  $('btnRestoreFromHome').onclick = () => {
+    sound.play('click');
+    openAuthModal('restore');
+  };
+
+  // Creator
+  document.querySelectorAll('.gender-btn').forEach((b) => {
+    b.onclick = () => {
+      state.avatar.gender = b.dataset.gender;
+      state.avatar.hair = CREATOR_OPTIONS.hairStyles[b.dataset.gender][0].id;
+      sound.play('click');
+      renderCreator();
+    };
+  });
+  document.querySelectorAll('[data-ctab]').forEach((b) => {
+    b.onclick = () => { creatorTab = b.dataset.ctab; sound.play('click'); renderCreator(); };
+  });
+  $('btnRandChar').onclick = randomizeCreator;
+  $('btnFinishChar').onclick = () => {
+    sound.play('fanfare');
+    openStreet(1010);
+  };
+
+  // Street
+  $('btnWalkLeft').onclick = () => walkDelta(-220);
+  $('btnWalkRight').onclick = () => walkDelta(220);
+  $('btnOpenBoard').onclick = () => { sound.play('click'); openLeaderboard(); };
+  $('streetCat').onclick = () => {
+    sound.play('click');
+    sound.speak('欢迎光临！');
+    showToast('Nguyên Bảo: 欢迎光临！(Hoan nghênh quý khách!)');
+  };
+  $('stageWidget').onclick = tryUpgradeStage;
+
+  // Market Picker
+  $('btnMarketBackStreet').onclick = () => { sound.play('click'); openStreet(1470); };
+  $('btnPickerSuggest').onclick = () => {
+    sound.play('click');
+    pickerSelected = suggestMarketItems();
+    renderPicker();
+  };
+  $('btnPickerGo').onclick = () => {
+    if (pickerSelected.length === 0) return;
+    sound.play('click');
+    $('marketPicker').classList.add('hidden');
+    $('marketWorkArea').classList.remove('hidden');
+    startMarketFlow([...pickerSelected]);
+  };
+
+  // Shop
+  $('btnShopSpeed').onclick = () => {
+    shopSpeed = shopSpeed === 1 ? 2 : 1;
+    sound.play('click');
+    updateShopClock();
+  };
+  $('btnSpeakOrder').onclick = () => {
+    if (shopSession?.activeCust) sound.speak(shopSession.activeCust.hz);
+  };
+  $('btnOutOfStock').onclick = handleOutOfStock;
+  $('btnShowHint').onclick = () => {
+    if (!shopSession?.activeCust) return;
+    if (!hasPetBuff('freeHint')) shopSession.hintUsed = true;
+    $('orderVi').classList.remove('hidden');
+    sound.play('click');
+    showToast(
+      hasPetBuff('freeHint')
+        ? '🦜 Vẹt gợi ý miễn phí — vẫn được nhận tiền tip!'
+        : 'Đã hiện nghĩa tiếng Việt (lượt này không tính tiền tip)'
+    );
+  };
+  $('btnCloseShopEarly').onclick = () => {
+    sound.play('click');
+    finishShopDay();
+  };
+
+  // Ledger & Gift
+  $('btnLedgerNext').onclick = () => { sound.play('click'); openGift(); };
+  $('btnScratchQuick').onclick = revealGiftPrize;
+  $('btnNextMorning').onclick = advanceToNextMorning;
+
+  // Licence
+  $('btnCloseLic').onclick = () => { sound.play('click'); openStreet(340); };
+  $('btnLicBackStreet').onclick = () => { sound.play('click'); openStreet(340); };
+
+  // HUD & Settings
+  $('btnOpenVocab').onclick = () => { sound.play('click'); openVocabModal(); };
+  $('btnCloudStatus').onclick = () => { sound.play('click'); openAuthModal('save'); };
+  $('gearBtn').onclick = () => { sound.play('click'); $('modSettings').classList.remove('hidden'); };
+  $('muteBtn').onclick = () => {
+    const muted = sound.toggleMute();
+    $('muteBtn').textContent = muted ? '🔇' : '🔊';
+    $('muteBtn').classList.toggle('muted', muted);
+    showToast(muted ? 'Đã tắt âm thanh' : 'Đã bật âm thanh & nhạc nền');
+  };
+  $('btnTestSound').onclick = () => {
+    sound.muted = false;
+    $('muteBtn').textContent = '🔊';
+    $('muteBtn').classList.remove('muted');
+    sound.ensureCtx();
+    sound.play('fanfare');
+    sound.speak('你好，欢迎光临！');
+    showToast('🔊 Đang phát thử nhạc & giọng đọc tiếng Trung (你好，欢迎光临！)');
+  };
+
+  $('rngBgm').oninput = (e) => {
+    state.settings.bgmVol = Number(e.target.value) / 100;
+    sound.applySettings(state.settings);
+    persistState(false);
+  };
+  $('rngSfx').oninput = (e) => {
+    state.settings.sfxVol = Number(e.target.value) / 100;
+    sound.applySettings(state.settings);
+    persistState(false);
+  };
+  $('rngTts').oninput = (e) => {
+    state.settings.ttsVol = Number(e.target.value) / 100;
+    sound.applySettings(state.settings);
+    persistState(false);
+  };
+  document.querySelectorAll('[data-rate]').forEach((b) => {
+    b.onclick = () => {
+      state.settings.ttsRate = Number(b.dataset.rate);
+      sound.applySettings(state.settings);
+      document.querySelectorAll('[data-rate]').forEach((x) => {
+        x.className = x === b ? 'btn btn-mint btn-sm' : 'btn btn-paper btn-sm';
+      });
+      sound.speak('你好！');
+      persistState(false);
+    };
+  });
+
+  $('btnOpenTut').onclick = () => { $('modSettings').classList.add('hidden'); openTutorial(0); };
+  $('btnSettingsVocab').onclick = () => { $('modSettings').classList.add('hidden'); openVocabModal(); };
+  $('btnSettingsCloud').onclick = () => { $('modSettings').classList.add('hidden'); openAuthModal('save'); };
+  $('btnResetGame').onclick = async () => {
+    if (!confirm('Xoá toàn bộ tiến trình tiệm hiện tại để chơi lại từ đầu?')) return;
+    localStorage.removeItem(LOCAL_KEY);
+    if (currentUser) {
+      try { await api.deleteSave(); } catch { /* ignore */ }
+    }
+    state = createDefaultState();
+    $('modSettings').classList.add('hidden');
+    showScreen('scrOnboard');
+    renderOnboardVisuals();
+    showToast('Đã đặt lại trò chơi từ đầu!');
+  };
+
+  // Tutorial
+  $('btnTutNext').onclick = () => {
+    sound.play('click');
+    if (tutStep < 2) openTutorial(tutStep + 1);
+    else $('modTutorial').classList.add('hidden');
+  };
+
+  // Auth / Cloud Save
+  $('btnSendOtp').onclick = handleSendOtp;
+  $('btnVerifyOtp').onclick = handleVerifyOtp;
+  $('btnSyncNow').onclick = async () => {
+    try {
+      await api.putSave(state);
+      sound.play('correct');
+      showToast('☁ Đã đồng bộ lên SQLite!');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+  $('btnLogout').onclick = async () => {
+    try { await api.logout(); } catch { /* ignore */ }
+    currentUser = null;
+    updateCloudBadge();
+    $('modAuth').classList.add('hidden');
+    showToast('Đã đăng xuất tài khoản mây.');
+  };
+}
+
+// ---------- Boot ----------
+async function boot() {
+  const local = loadLocalState();
+  if (local) state = local;
+
+  sound.applySettings(state.settings);
+  $('rngBgm').value = String(Math.round((state.settings.bgmVol ?? 0.45) * 100));
+  $('rngSfx').value = String(Math.round((state.settings.sfxVol ?? 0.75) * 100));
+  $('rngTts').value = String(Math.round((state.settings.ttsVol ?? 1.0) * 100));
+
+  bindEvents();
+  initSnow();
+  renderOnboardVisuals();
+
+  // Check existing backend session
+  try {
+    const me = await api.me();
+    if (me.authenticated && me.user) {
+      currentUser = me.user;
+      const cloud = await api.getSave();
+      if (cloud.state && (!state.onboardDone || (cloud.state.day || 1) >= state.day)) {
+        state = {
+          ...createDefaultState(),
+          ...cloud.state,
+          avatar: { ...createDefaultState().avatar, ...(cloud.state.avatar || {}) },
+        };
+        persistState(false);
+      }
+      renderOnboardVisuals();
+      updateHud();
+    }
+  } catch {
+    // Offline/local fallback
+  }
+}
+
+boot();
