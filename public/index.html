@@ -176,7 +176,7 @@
 
         <!-- Shopping Picker Modal (Day 2+) -->
         <div class="panel picker-modal hidden" id="marketPicker">
-          <div class="ribbon"><span class="brush">购物单</span> <span>Chọn món đi chợ hôm nay (tối đa 8 món)</span></div>
+          <div class="ribbon"><span class="brush">购物单</span> <span>Chọn món đi chợ (tối đa 3 từ mới + nhập bù hàng cũ)</span></div>
           <div class="cat-pills" id="pickerCats"></div>
           <div class="picker-grid" id="pickerGrid"></div>
           <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;border-top:2px dashed #E8CFA5;">
@@ -223,22 +223,23 @@
 
         <div class="shop-room">
           <div class="fu-diamond"><span class="zh">福</span></div>
+          <div class="shop-exit-sign" title="Cửa ra vào tiệm">← <span class="zh">出口</span></div>
 
-          <!-- Hot Shelf -->
+          <!-- Produce Shelf (Fruits & Veg) -->
           <div class="shelf-unit shelf-hot">
-            <div class="shelf-sign red">热卖 · Bán chạy</div>
+            <div class="shelf-sign red">果蔬 · Trái cây &amp; Rau</div>
             <div class="shelf-slots" id="shelfHot"></div>
           </div>
 
-          <!-- New Shelf -->
+          <!-- Groceries Shelf (Snacks, Spices, Dry, Daily, Stationery) -->
           <div class="shelf-unit shelf-new">
-            <div class="shelf-sign mint">新货 · Hàng mới</div>
+            <div class="shelf-sign mint">百货 · Ăn vặt &amp; Tạp hoá</div>
             <div class="shelf-slots" id="shelfNew"></div>
           </div>
 
-          <!-- Cold Fridge -->
+          <!-- Cold Fridge (Drinks & Cold Foods) -->
           <div class="shelf-unit shelf-fridge">
-            <div class="shelf-sign blue">冷饮 · đồ lạnh</div>
+            <div class="shelf-sign blue">冷饮 · Đồ lạnh</div>
             <div class="shelf-slots" id="shelfCold"></div>
           </div>
 
