@@ -18,48 +18,77 @@ export function renderAvatar(cfg, opts = {}) {
   const apronColor =
     apron === 'mint' ? '#2E9F7B' : apron === 'red' ? '#C83E3B' : apron === 'brown' ? '#8A5A3B' : null;
 
-  // Back hair layer
+  // Back hair layer (female long/curly/braid/pony only; male curly stays on top!)
   let backHair = '';
-  if (hair === 'long') {
-    backHair = `<rect x="26" y="34" width="48" height="44" rx="18" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>`;
-  } else if (hair === 'curly') {
-    backHair = `
-      <circle cx="29" cy="46" r="10" fill="${hairColor}" stroke="${INK}" stroke-width="3"/>
-      <circle cx="71" cy="46" r="10" fill="${hairColor}" stroke="${INK}" stroke-width="3"/>
-      <circle cx="31" cy="60" r="9" fill="${hairColor}" stroke="${INK}" stroke-width="3"/>
-      <circle cx="69" cy="60" r="9" fill="${hairColor}" stroke="${INK}" stroke-width="3"/>`;
-  } else if (hair === 'pony') {
-    backHair = `<path d="M68 28 Q86 30 82 56 Q74 52 70 42 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>`;
-  } else if (hair === 'braid') {
-    backHair = `
-      <circle cx="30" cy="58" r="6" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>
-      <circle cx="29" cy="68" r="5" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>
-      <circle cx="70" cy="58" r="6" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>
-      <circle cx="71" cy="68" r="5" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>`;
+  if (gender === 'female') {
+    if (hair === 'long') {
+      backHair = `<rect x="26" y="34" width="48" height="44" rx="18" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>`;
+    } else if (hair === 'curly') {
+      backHair = `
+        <circle cx="29" cy="46" r="10" fill="${hairColor}" stroke="${INK}" stroke-width="3"/>
+        <circle cx="71" cy="46" r="10" fill="${hairColor}" stroke="${INK}" stroke-width="3"/>
+        <circle cx="31" cy="60" r="9" fill="${hairColor}" stroke="${INK}" stroke-width="3"/>
+        <circle cx="69" cy="60" r="9" fill="${hairColor}" stroke="${INK}" stroke-width="3"/>`;
+    } else if (hair === 'pony') {
+      backHair = `<path d="M68 28 Q86 30 82 56 Q74 52 70 42 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>`;
+    } else if (hair === 'braid') {
+      backHair = `
+        <circle cx="30" cy="58" r="6" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>
+        <circle cx="29" cy="68" r="5" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>
+        <circle cx="70" cy="58" r="6" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>
+        <circle cx="71" cy="68" r="5" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>`;
+    }
   }
 
-  // Top hair layer — full circular crown (A25 25 peaking at y=19) completely covers head (r=23, top y=21)
+  // Top hair layer — distinct male vs female silhouettes, all fully covering the head crown (y=19..21)
   let topHair = '';
-  if (hair === 'bun' || hair === 'topknot') {
-    topHair = `
-      <circle cx="50" cy="14" r="8.8" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
-      ${hair === 'bun' ? `<line x1="35" y1="14" x2="65" y2="14" stroke="#F2C14E" stroke-width="3.5" stroke-linecap="round"/>` : ''}
-      <path d="M25 45 A25 25 0 0 1 75 45 C67 34 33 34 25 45 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
-  } else if (hair === 'double') {
-    topHair = `
-      <circle cx="27" cy="21" r="8.5" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
-      <circle cx="73" cy="21" r="8.5" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
-      <path d="M25 45 A25 25 0 0 1 75 45 C67 34 33 34 25 45 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
-  } else if (hair === 'spiky') {
-    topHair = `
-      <path d="M25 44 C24 30 30 18 50 18 C70 18 76 30 75 44 C66 34 34 34 25 44 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
-      <path d="M28 31 L27 17 L38 24 L46 11 L53 23 L62 12 L68 24 L75 19 L72 32" fill="${hairColor}" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>`;
-  } else if (hair === 'part') {
-    topHair = `<path d="M25 45 A25 25 0 0 1 75 45 C63 32 45 36 25 45 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
-  } else if (hair === 'neat') {
-    topHair = `<path d="M25 43 A25 25 0 0 1 75 43 C67 33 33 33 25 43 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
+  if (gender === 'male') {
+    if (hair === 'spiky') {
+      // Bold spiky anime tufts
+      topHair = `
+        <path d="M25 43 C24 29 31 18 50 18 C69 18 76 29 75 43 L69 36 L62 40 L54 34 L46 40 L38 34 L31 39 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
+        <path d="M28 31 L24 16 L37 23 L45 9 L53 21 L63 10 L69 23 L77 17 L72 32" fill="${hairColor}" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>`;
+    } else if (hair === 'part') {
+      // Stylish 7/3 side-swept comma bangs
+      topHair = `
+        <path d="M25 44 A25 25 0 0 1 75 44 L72 37 C63 31 54 30 43 37 C36 41 30 39 25 44 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
+        <path d="M38 22 Q44 30 43 37" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>`;
+    } else if (hair === 'curly') {
+      // Fluffy boyish wavy top curls (no feminine long side curls)
+      topHair = `
+        <path d="M26 42 A24 24 0 0 1 74 42 C66 34 34 34 26 42 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3"/>
+        <circle cx="33" cy="27" r="8.5" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>
+        <circle cx="44" cy="21" r="9" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>
+        <circle cx="57" cy="21" r="9" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>
+        <circle cx="68" cy="27" r="8.5" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>`;
+    } else if (hair === 'topknot') {
+      // Traditional Chinese warrior/samurai topknot with red tie
+      topHair = `
+        <path d="M44 19 L41 9 Q50 5 59 9 L56 19 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>
+        <rect x="43" y="16" width="14" height="4.5" rx="2" fill="#D83232" stroke="${INK}" stroke-width="2"/>
+        <path d="M26 41 A24 24 0 0 1 74 41 C65 30 35 30 26 41 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
+    } else if (hair === 'neat') {
+      // Ultra-clean short buzz cut hugging the skull
+      topHair = `<path d="M27 38 A23.5 22 0 0 1 73 38 C64 30 36 30 27 38 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
+    } else {
+      // 'short' — Classic boyish short textured fringe + sideburns
+      topHair = `
+        <path d="M25 46 L25 36 A25 24 0 0 1 75 36 L75 46 L70 43 L68 35 L60 40 L52 33 L44 40 L35 34 L31 43 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
+    }
   } else {
-    topHair = `<path d="M25 45 A25 25 0 0 1 75 45 C66 34 34 34 25 45 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
+    if (hair === 'bun') {
+      topHair = `
+        <circle cx="50" cy="14" r="8.8" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
+        <line x1="35" y1="14" x2="65" y2="14" stroke="#F2C14E" stroke-width="3.5" stroke-linecap="round"/>
+        <path d="M25 45 A25 25 0 0 1 75 45 C67 34 33 34 25 45 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
+    } else if (hair === 'double') {
+      topHair = `
+        <circle cx="27" cy="21" r="8.5" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
+        <circle cx="73" cy="21" r="8.5" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
+        <path d="M25 45 A25 25 0 0 1 75 45 C67 34 33 34 25 45 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
+    } else {
+      topHair = `<path d="M25 45 A25 25 0 0 1 75 45 C66 34 34 34 25 45 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
+    }
   }
 
   // Outfit collar details
@@ -106,7 +135,10 @@ export function renderAvatar(cfg, opts = {}) {
       <path d="M72 82 L88 75" stroke="#D83232" stroke-width="2"/>`;
   }
 
-  const blush = gender === 'female' ? `<ellipse cx="34" cy="51" rx="4.2" ry="2.6" fill="#FF9E9E" opacity="0.75"/><ellipse cx="66" cy="51" rx="4.2" ry="2.6" fill="#FF9E9E" opacity="0.75"/>` : '';
+  const blush =
+    gender === 'female'
+      ? `<ellipse cx="34" cy="51" rx="4.2" ry="2.6" fill="#FF9E9E" opacity="0.75"/><ellipse cx="66" cy="51" rx="4.2" ry="2.6" fill="#FF9E9E" opacity="0.75"/>`
+      : `<line x1="36" y1="39.5" x2="45" y2="40.5" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/><line x1="55" y1="40.5" x2="64" y2="39.5" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>`;
 
   return `<svg viewBox="0 0 100 104" width="${size}" height="${Math.round(size * 1.04)}" class="char-svg" aria-hidden="true">
     ${backHair}

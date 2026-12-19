@@ -191,7 +191,7 @@ export const ITEMS = [
 
 export const ITEM_MAP = Object.fromEntries(ITEMS.map((i) => [i.id, i]));
 
-export const DAY1_STARTER_IDS = ['apple', 'water', 'watermelon'];
+export const DAY1_STARTER_IDS = ['apple', 'water', 'watermelon', 'coffee', 'banana'];
 
 export const LEVELS = [
   { id: 'zero', title: 'Chân ướt chân ráo', desc: 'Chưa biết tiếng Trung — hiện đầy đủ Pinyin & gợi ý', showPinyin: true },

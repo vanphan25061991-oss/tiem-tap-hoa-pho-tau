@@ -1288,8 +1288,12 @@ function showMarketReceipt() {
   };
 }
 
-// ---------- Screen 5: Shop Interior (3 Animated Walking Customers + Organized Shelves) ----------
-const SHOP_SLOT_X = [74, 174, 578]; // 3 clearly visible customer positions framing the order card
+// ---------- Screen 5: Shop Interior (3 Patrolling Customers + Buy Icon + Click-to-Speak) ----------
+const SHOP_SLOT_ZONES = [
+  { minX: 64, maxX: 156, stopX: 82 },
+  { minX: 164, maxX: 256, stopX: 184 },
+  { minX: 528, maxX: 604, stopX: 576 },
+];
 
 function openShop() {
   showScreen('scrShop');
@@ -1298,7 +1302,8 @@ function openShop() {
   $('checkoutOverlay').classList.add('hidden');
   $('thiefAlert').classList.add('hidden');
   $('orderCard').classList.add('hidden');
-  $('orderHintBar').classList.add('hidden');
+  $('orderHintBar').textContent = 'Chạm vào khách có biểu tượng 🛒 để nghe khách gọi món!';
+  $('orderHintBar').classList.remove('hidden');
   $('shopCustomers').innerHTML = '';
   $('regScreen').textContent = '¥ ----';
 
@@ -1314,7 +1319,7 @@ function openShop() {
     cogs: 0,
     repGain: 0,
     minute: 9 * 60,
-    slots: [null, null, null], // 3 concurrent customer slots
+    slots: [null, null, null], // 3 concurrent customers
     activeSlot: -1,
     activeCust: null,
     hintUsed: false,
@@ -1329,27 +1334,30 @@ function openShop() {
 
   // Walk in 3 customers from the left door (出口) staggered smoothly
   for (let s = 0; s < 3; s++) {
-    const t = setTimeout(() => spawnCustomerIntoSlot(s), s * (shopSpeed === 2 ? 260 : 420));
+    const t = setTimeout(() => spawnCustomerIntoSlot(s), s * (shopSpeed === 2 ? 320 : 550));
     shopSession.timers.push(t);
   }
 
-  // Gentle browsing stroll so waiting customers actively wander left/right in front of shelves
+  // Customers patrol back & forth ("đi tới lui") between shelves until the player clicks them!
   shopSession.browseInterval = setInterval(() => {
     if (!shopSession || shopSession.closed) return;
+    if (!$('checkoutOverlay').classList.contains('hidden')) return;
     shopSession.slots.forEach((o, idx) => {
       if (!o || !o.arrived || !o.el || o.el.classList.contains('leaving')) return;
-      if (Math.random() > 0.55) return;
-      const base = SHOP_SLOT_X[idx];
-      const delta = idx === 2 ? Math.round((Math.random() - 0.3) * 26) : Math.round((Math.random() - 0.5) * 28);
+      if (shopSession.activeSlot === idx) return; // stay still while player is serving this customer
+      const z = SHOP_SLOT_ZONES[idx];
+      o.patrolDir = o.patrolDir ? -o.patrolDir : 1;
+      const nextX = o.patrolDir > 0 ? z.maxX : z.minX;
+      const dur = shopSpeed === 2 ? 1200 : 2100;
       o.el.classList.add('walking');
-      o.el.style.transitionDuration = '750ms';
-      o.el.style.left = `${base + delta}px`;
+      o.el.style.transitionDuration = `${dur}ms`;
+      o.el.style.left = `${nextX}px`;
       const stopT = setTimeout(() => {
         if (o.el && !o.el.classList.contains('leaving')) o.el.classList.remove('walking');
-      }, 780);
+      }, dur + 30);
       shopSession.timers.push(stopT);
     });
-  }, 2400);
+  }, 2600);
 }
 
 function renderShelves() {
@@ -1464,11 +1472,16 @@ function spawnCustomerIntoSlot(slotIdx) {
   actor.style.left = '-48px';
   actor.dataset.slot = String(slotIdx);
   actor.innerHTML = `
-    <div class="cust-bubble zh hidden">${order.hz}</div>
+    <div class="cust-buy-badge hidden" title="Bấm vào khách để nghe gọi món">
+      <span>🛒</span>
+      ${renderItemIcon(order.itemId, 18)}
+      <span>💬</span>
+    </div>
     <div class="cust-nameplate zh">${order.cust.regular ? '❤ ' : ''}${order.cust.name}</div>
     <div class="cust-sprite">${renderCustomer(order.cust, { size: 68 })}</div>`;
   actor.onclick = () => {
     if (order.arrived && shopSession && !shopSession.closed && $('checkoutOverlay').classList.contains('hidden')) {
+      sound.play('click');
       selectCustomerSlot(slotIdx, true);
     }
   };
@@ -1477,8 +1490,8 @@ function spawnCustomerIntoSlot(slotIdx) {
   sound.prefetch(order.hz);
 
   // Force reflow before updating left so CSS walk transition ALWAYS fires smoothly
-  const targetX = SHOP_SLOT_X[slotIdx];
-  const walkDuration = shopSpeed === 2 ? 550 : 950;
+  const targetX = SHOP_SLOT_ZONES[slotIdx].stopX;
+  const walkDuration = shopSpeed === 2 ? 700 : 1250;
   actor.style.transitionDuration = `${walkDuration}ms`;
   void actor.offsetWidth;
   actor.style.left = `${targetX}px`;
@@ -1487,11 +1500,8 @@ function spawnCustomerIntoSlot(slotIdx) {
     if (!shopSession || shopSession.closed || shopSession.slots[slotIdx] !== order) return;
     order.arrived = true;
     actor.classList.remove('walking');
-    actor.querySelector('.cust-bubble')?.classList.remove('hidden');
-
-    if (shopSession.activeSlot === -1 && $('checkoutOverlay').classList.contains('hidden') && $('thiefAlert').classList.contains('hidden')) {
-      selectCustomerSlot(slotIdx, true);
-    }
+    actor.querySelector('.cust-buy-badge')?.classList.remove('hidden');
+    // Wait for player to click a customer ("bấm dô người thì nó mới nói")!
   }, walkDuration + 40);
   shopSession.timers.push(arriveTimer);
 }
@@ -1505,6 +1515,13 @@ function selectCustomerSlot(slotIdx, speakNow = false) {
   shopSession.activeCust = order;
   shopSession.hintUsed = false;
 
+  // Stop the selected customer at a clean spot beside the order card
+  if (order.el) {
+    order.el.classList.remove('walking');
+    order.el.style.transitionDuration = '350ms';
+    order.el.style.left = `${SHOP_SLOT_ZONES[slotIdx].stopX}px`;
+  }
+
   shopSession.slots.forEach((o, i) => {
     if (o?.el) o.el.classList.toggle('active', i === slotIdx);
   });
@@ -1517,6 +1534,7 @@ function selectCustomerSlot(slotIdx, speakNow = false) {
   $('orderVi').textContent = order.vi;
   $('orderVi').classList.add('hidden');
   $('orderCard').classList.remove('hidden');
+  $('orderHintBar').textContent = 'Chạm vào món khách gọi trên kệ hoặc tủ lạnh';
   $('orderHintBar').classList.remove('hidden');
 
   if (speakNow) sound.speak(order.hz);
@@ -1527,24 +1545,23 @@ function walkCustomerOut(order, boughtItem) {
   const actor = order.el;
   actor.classList.remove('active');
   actor.classList.add('leaving', 'walking');
-  actor.querySelector('.cust-bubble')?.classList.add('hidden');
+  actor.querySelector('.cust-buy-badge')?.classList.add('hidden');
 
   if (boughtItem) {
-    // Show customer carrying brown paper bag with purchased item, walk to checkout counter, then exit!
     const sprite = actor.querySelector('.cust-sprite');
     if (sprite) sprite.innerHTML = renderCustomer(order.cust, { size: 68, carrying: order.itemId });
-    const toCounterMs = shopSpeed === 2 ? 420 : 680;
+    const toCounterMs = shopSpeed === 2 ? 480 : 820;
     actor.style.transitionDuration = `${toCounterMs}ms`;
     actor.style.left = '612px';
 
     setTimeout(() => {
-      const exitMs = shopSpeed === 2 ? 680 : 1150;
+      const exitMs = shopSpeed === 2 ? 750 : 1300;
       actor.style.transitionDuration = `${exitMs}ms`;
       actor.style.left = '-64px';
       setTimeout(() => actor.remove(), exitMs + 60);
     }, toCounterMs + 280);
   } else {
-    const exitMs = shopSpeed === 2 ? 550 : 900;
+    const exitMs = shopSpeed === 2 ? 550 : 950;
     actor.style.transitionDuration = `${exitMs}ms`;
     actor.style.left = '-64px';
     setTimeout(() => actor.remove(), exitMs + 60);
@@ -1558,30 +1575,25 @@ function advanceAfterCustomer(slotIdx, boughtItem) {
   shopSession.activeSlot = -1;
   shopSession.activeCust = null;
   $('orderCard').classList.add('hidden');
-  $('orderHintBar').classList.add('hidden');
+  $('orderHintBar').textContent = 'Chạm vào khách có biểu tượng 🛒 để nghe khách gọi món!';
+  $('orderHintBar').classList.remove('hidden');
 
   walkCustomerOut(departing, boughtItem);
 
   if (shopSession.served + shopSession.lost >= shopSession.quota) {
-    setTimeout(finishShopDay, 700);
+    setTimeout(finishShopDay, 900);
     return;
   }
 
   // Optional Thief Event in Stage 1 around customer 3-5
   if (!state.guardHired && !shopSession.thiefSpawned && shopSession.served >= 2 && Math.random() < 0.32) {
-    setTimeout(() => triggerThiefEvent(slotIdx), 450);
+    setTimeout(() => triggerThiefEvent(slotIdx), 600);
     return;
   }
 
   // Refill vacated slot with a new walking customer!
-  const refillTimer = setTimeout(() => spawnCustomerIntoSlot(slotIdx), shopSpeed === 2 ? 320 : 520);
+  const refillTimer = setTimeout(() => spawnCustomerIntoSlot(slotIdx), shopSpeed === 2 ? 400 : 700);
   shopSession.timers.push(refillTimer);
-
-  // Immediately select another waiting customer in the shop if one is already standing!
-  const nextReady = shopSession.slots.findIndex((o) => o && o.arrived);
-  if (nextReady !== -1) {
-    setTimeout(() => selectCustomerSlot(nextReady, true), 260);
-  }
 }
 
 function checkIfShopComplete() {
@@ -1666,6 +1678,10 @@ function openCheckoutMiniGame(ord) {
   $('regScreen').textContent = `¥ ${ord.totalPrice}`;
 
   const options = generatePriceOptions(ord.totalPrice);
+  const correctOpt = options.find((o) => o.correct);
+  // Prefetch the correct Chinese price audio immediately so clicking plays it INSTANTLY!
+  if (correctOpt) sound.prefetch(correctOpt.hz);
+
   const choicesEl = $('checkoutChoices');
   choicesEl.innerHTML = options
     .map(
@@ -1677,6 +1693,7 @@ function openCheckoutMiniGame(ord) {
     )
     .join('');
 
+  $('btnCheckoutSpeak').onclick = () => sound.speak('多少钱？');
   sound.speak('多少钱？');
 
   const extraMs = hasRobotBuff('extraCheckoutTime') ? 4000 : 0;
@@ -1723,7 +1740,7 @@ function openCheckoutMiniGame(ord) {
     setTimeout(() => {
       $('checkoutOverlay').classList.add('hidden');
       advanceAfterCustomer(ord.slotIdx, true);
-    }, 450);
+    }, 950);
   };
 
   choicesEl.querySelectorAll('[data-pidx]').forEach((btn) => {
@@ -1731,8 +1748,9 @@ function openCheckoutMiniGame(ord) {
       const opt = options[Number(btn.dataset.pidx)];
       if (opt.correct) {
         btn.classList.add('right');
+        choicesEl.querySelectorAll('button').forEach((x) => (x.disabled = true));
         sound.play('register');
-        sound.speak(opt.hz);
+        setTimeout(() => sound.speak(opt.hz), 140);
         const elapsed = performance.now() - start;
         settleSale(elapsed < totalMs);
       } else {
