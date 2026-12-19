@@ -33,6 +33,10 @@
             <span class="hud-badge mint zh">学</span>
             <span id="hudWords">0 từ</span>
           </button>
+          <button type="button" class="hud-pill clickable" id="btnOpenMeasure" title="Bảng giải thích lượng từ tiếng Trung (量词表)">
+            <span class="hud-badge zh" style="background:#D83232;color:#FCE29C;">量</span>
+            <span>Lượng từ</span>
+          </button>
           <div class="hud-pill no-icon" id="hudStars">★ 3.0</div>
         </div>
         <div class="hud-group" style="margin-right: 92px;">
@@ -440,8 +444,11 @@
             <div class="vocab-grid" id="vocabGrid"></div>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted);">
-            <span>Gặp → Nhận ra → Thuộc: ôn ở Chợ sỉ xả hàng &amp; bán cho khách để tăng cấp nhớ.</span>
-            <button type="button" class="btn btn-mint btn-sm" data-close="modVocab">Đóng</button>
+            <span>Chấm cam: lâu chưa ôn, dễ quên · Bấm vào mức nhớ để lọc.</span>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-paper btn-sm" id="btnVocabMeasure">📏 Bảng lượng từ</button>
+              <button type="button" class="btn btn-mint btn-sm" data-close="modVocab">Đóng</button>
+            </div>
           </div>
         </div>
       </div>
@@ -522,6 +529,7 @@
             <button type="button" class="btn btn-mint btn-sm" id="btnTestSound">🔊 Thử âm thanh</button>
             <button type="button" class="btn btn-paper btn-sm" id="btnOpenTut">📖 Hướng dẫn</button>
             <button type="button" class="btn btn-paper btn-sm" id="btnSettingsVocab">📚 Sổ từ</button>
+            <button type="button" class="btn btn-paper btn-sm" id="btnSettingsMeasure">📏 Lượng từ</button>
             <button type="button" class="btn btn-paper btn-sm" id="btnSettingsCloud">☁ Tài khoản</button>
             <button type="button" class="btn btn-red btn-sm" id="btnResetGame">Xoá dữ liệu, chơi lại</button>
           </div>
@@ -587,6 +595,39 @@
             <button type="button" class="btn btn-paper btn-sm" id="tabRobotTrain">🎧 Luyện câu HSK 3–4</button>
           </div>
           <div id="robotModalBody" style="flex:1;overflow-y:auto;"></div>
+        </div>
+      </div>
+
+      <!-- ================= MODAL: MEASURE WORDS GUIDE (量词表) ================= -->
+      <div id="modMeasure" class="modal-backdrop hidden">
+        <div class="panel modal-card wide" style="width:740px;max-height:352px;">
+          <div class="ribbon"><span class="brush">量词表</span> <span>Bảng giải thích 22 lượng từ tiếng Trung</span></div>
+          <button type="button" class="modal-close-x" data-close="modMeasure">✕</button>
+          <div class="mw-tip-box">
+            <strong>💡 2 quy tắc vàng khi ghép số + lượng từ:</strong><br/>
+            • <strong>Số 2 + lượng từ luôn dùng 两 (liǎng)</strong> thay vì 二 (èr): <span class="zh"><strong>两个</strong> (liǎng gè), <strong>两瓶</strong> (liǎng píng), <strong>两杯</strong> (liǎng bēi)</span>.<br/>
+            • <strong>Biến điệu của 一 (yī):</strong> đọc <strong style="color:#1F835F;">yí</strong> trước thanh 4 (<span class="zh">一个 yí gè, 一块 yí kuài</span>) và đọc <strong style="color:#C24E00;">yì</strong> trước thanh 1, 2, 3 (<span class="zh">一杯 yì bēi, 一瓶 yì píng, 一把 yì bǎ</span>).
+          </div>
+          <div class="mw-grid" id="measureGrid"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:7px;font-size:11px;color:var(--muted);">
+            <span>Bấm nút loa 🔊 hoặc từng món ví dụ để nghe phát âm chuẩn tiếng Trung.</span>
+            <button type="button" class="btn btn-mint btn-sm" data-close="modMeasure">Đã hiểu</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= MODAL: CONFIRM CLOSE SHOP EARLY ================= -->
+      <div id="modCloseShop" class="modal-backdrop hidden">
+        <div class="panel modal-card" style="width:410px;text-align:center;">
+          <div class="ribbon"><span class="brush">打烊</span> <span>Đóng cửa sớm?</span></div>
+          <button type="button" class="modal-close-x" data-close="modCloseShop">✕</button>
+          <p id="closeShopMsg" style="font-size:13.5px;line-height:1.5;color:var(--muted);margin:8px 0 14px;">
+            Vẫn còn khách sắp ghé mua hàng! Bạn muốn tiếp tục bán hay đóng cửa sớm để tổng kết sổ cuối ngày?
+          </p>
+          <div style="display:flex;justify-content:center;gap:10px;">
+            <button type="button" class="btn btn-mint" data-close="modCloseShop">Bán tiếp ▶</button>
+            <button type="button" class="btn btn-red" id="btnConfirmCloseShop">Đóng cửa ngay</button>
+          </div>
         </div>
       </div>
     </div>
