@@ -2486,6 +2486,57 @@ function bindEvents() {
     $('modAuth').classList.add('hidden');
     showToast('Đã đăng xuất tài khoản mây.');
   };
+
+  // Portable Save Code Export / Import (PHOTAU-base64)
+  $('btnCopySaveCode').onclick = async () => {
+    try {
+      const json = JSON.stringify(state);
+      const b64 = btoa(unescape(encodeURIComponent(json)));
+      const code = `PHOTAU-${b64}`;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(code);
+      } else {
+        $('importSaveInput').value = code;
+        $('importSaveInput').select();
+        document.execCommand('copy');
+      }
+      sound.play('correct');
+      showToast('📋 Đã sao chép mã lưu tiệm! Dán lưu vào Ghi chú/Zalo để chuyển máy bất cứ lúc nào.');
+    } catch {
+      sound.play('wrong');
+      showToast('Không thể tạo mã sao lưu.');
+    }
+  };
+
+  $('btnImportSaveCode').onclick = () => {
+    const raw = ($('importSaveInput').value || '').trim();
+    if (!raw.startsWith('PHOTAU-')) {
+      sound.play('wrong');
+      $('authError').textContent = 'Mã sao lưu chưa đúng định dạng (phải bắt đầu bằng PHOTAU-).';
+      return;
+    }
+    try {
+      const json = decodeURIComponent(escape(atob(raw.slice(7))));
+      const parsed = JSON.parse(json);
+      if (!parsed || typeof parsed !== 'object') throw new Error('invalid');
+      state = {
+        ...createDefaultState(),
+        ...parsed,
+        avatar: { ...createDefaultState().avatar, ...(parsed.avatar || {}) },
+        settings: { ...createDefaultState().settings, ...(parsed.settings || {}) },
+      };
+      persistState(true);
+      $('importSaveInput').value = '';
+      $('modAuth').classList.add('hidden');
+      sound.play('fanfare');
+      showToast(`🎉 Đã khôi phục tiệm "${state.shopName || 'Phố Tàu'}" · Ngày ${state.day}!`);
+      if (state.onboardDone) openStreet(1010);
+      else openCreator();
+    } catch {
+      sound.play('wrong');
+      $('authError').textContent = 'Mã sao lưu bị lỗi hoặc thiếu ký tự, vui lòng kiểm tra lại.';
+    }
+  };
 }
 
 // ---------- Boot ----------

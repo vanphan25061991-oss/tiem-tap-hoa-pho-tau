@@ -38,24 +38,28 @@ export function renderAvatar(cfg, opts = {}) {
       <circle cx="71" cy="68" r="5" fill="${hairColor}" stroke="${INK}" stroke-width="2.8"/>`;
   }
 
-  // Top hair layer
+  // Top hair layer — full circular crown (A25 25 peaking at y=19) completely covers head (r=23, top y=21)
   let topHair = '';
   if (hair === 'bun' || hair === 'topknot') {
     topHair = `
-      <circle cx="50" cy="17" r="9" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
-      ${hair === 'bun' ? `<line x1="36" y1="17" x2="64" y2="17" stroke="#F2C14E" stroke-width="3.5" stroke-linecap="round"/>` : ''}
-      <path d="M26 42 C26 22 74 22 74 42 C66 34 34 34 26 42 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>`;
+      <circle cx="50" cy="14" r="8.8" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
+      ${hair === 'bun' ? `<line x1="35" y1="14" x2="65" y2="14" stroke="#F2C14E" stroke-width="3.5" stroke-linecap="round"/>` : ''}
+      <path d="M25 45 A25 25 0 0 1 75 45 C67 34 33 34 25 45 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
   } else if (hair === 'double') {
     topHair = `
-      <circle cx="29" cy="23" r="8.5" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
-      <circle cx="71" cy="23" r="8.5" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
-      <path d="M27 42 C27 23 73 23 73 42 C65 34 35 34 27 42 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>`;
+      <circle cx="27" cy="21" r="8.5" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
+      <circle cx="73" cy="21" r="8.5" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>
+      <path d="M25 45 A25 25 0 0 1 75 45 C67 34 33 34 25 45 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
   } else if (hair === 'spiky') {
-    topHair = `<path d="M27 40 L25 25 L35 30 L42 18 L50 28 L58 17 L66 29 L75 24 L73 40 C64 33 36 33 27 40 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
+    topHair = `
+      <path d="M25 44 C24 30 30 18 50 18 C70 18 76 30 75 44 C66 34 34 34 25 44 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
+      <path d="M28 31 L27 17 L38 24 L46 11 L53 23 L62 12 L68 24 L75 19 L72 32" fill="${hairColor}" stroke="${INK}" stroke-width="3" stroke-linejoin="round"/>`;
   } else if (hair === 'part') {
-    topHair = `<path d="M26 42 C26 21 74 21 74 42 C62 31 44 38 26 42 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>`;
+    topHair = `<path d="M25 45 A25 25 0 0 1 75 45 C63 32 45 36 25 45 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
+  } else if (hair === 'neat') {
+    topHair = `<path d="M25 43 A25 25 0 0 1 75 43 C67 33 33 33 25 43 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
   } else {
-    topHair = `<path d="M26 42 C26 22 74 22 74 42 C66 33 34 33 26 42 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2"/>`;
+    topHair = `<path d="M25 45 A25 25 0 0 1 75 45 C66 34 34 34 25 45 Z" fill="${hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
   }
 
   // Outfit collar details
