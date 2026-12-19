@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800;900&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=7" />
+  <link rel="stylesheet" href="/css/style.css?v=8" />
 </head>
 <body>
   <canvas id="snowCanvas"></canvas>
@@ -258,14 +258,17 @@
           <!-- Customers Standing Area -->
           <div class="shop-customers" id="shopCustomers"></div>
 
-          <!-- Thief Alert -->
+          <!-- Thief Alert (bottom-left with countdown bar, never blocks shelves) -->
           <div class="thief-alert hidden" id="thiefAlert">
-            <div id="thiefSvg"></div>
-            <div>
-              <strong style="color:var(--red);font-size:14px;">Có kẻ trộm đồ! 小偷!</strong>
-              <div style="font-size:11.5px;color:var(--muted);">Hét lớn để giữ hàng trước khi hắn chạy mất!</div>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div id="thiefSvg"></div>
+              <div style="flex:1;">
+                <strong style="color:var(--red);font-size:13.5px;">Có kẻ trộm! 小偷!</strong>
+                <div style="font-size:11px;color:var(--muted);">Hét lớn <strong class="zh">站住！</strong> (zhànzhù = Đứng lại!) trước khi hắn tẩu thoát!</div>
+              </div>
             </div>
-            <button type="button" class="btn btn-red btn-sm" id="btnCatchThief">站住！Bắt lại!</button>
+            <div class="timer-bar" style="margin:0;height:7px;"><div class="timer-fill" id="thiefTimerFill" style="width:100%;background:var(--red);"></div></div>
+            <button type="button" class="btn btn-red btn-sm" style="width:100%;" id="btnCatchThief">📢 站住！Đứng lại! (Bắt trộm)</button>
           </div>
 
           <!-- Active Customer Order Card -->
@@ -646,7 +649,7 @@
     <span style="font-size:13px;opacity:0.8;">Tiệm Tạp Hoá Phố Tàu hiển thị đẹp nhất ở chế độ nằm ngang.</span>
   </div>
 
-  <script type="module" src="/js/game.js?v=7"></script>
+  <script type="module" src="/js/game.js?v=8"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
