@@ -192,7 +192,7 @@ export function renderCustomer(cust, opts = {}) {
     </svg>`;
   }
 
-  return renderAvatar(
+  const baseSvg = renderAvatar(
     {
       gender: cust.id === 'xiaoyu' || cust.id === 'linayi' || cust.id === 'xiaohua' ? 'female' : 'male',
       skin: cust.skin,
@@ -205,6 +205,15 @@ export function renderCustomer(cust, opts = {}) {
     },
     { size }
   );
+
+  if (!carrying) return baseSvg;
+
+  return `<div style="position:relative;display:inline-block;">
+    ${baseSvg}
+    <div style="position:absolute;right:-6px;bottom:4px;width:24px;height:26px;background:#D9A464;border:2.2px solid ${INK};border-radius:4px;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 0 rgba(74,46,34,0.2);">
+      ${renderItemIcon(carrying, 18)}
+    </div>
+  </div>`;
 }
 
 // ---------- Hand-Drawn Product SVG Icons (80 items) ----------

@@ -17,21 +17,21 @@ export const ITEMS = [
   { id: 'watermelon', cat: 'fruit', hz: '西瓜', py: 'xīguā', vi: 'dưa hấu', mw: '个', mwPy: 'gè', cost: 10, price: 18, cold: false },
   { id: 'banana', cat: 'fruit', hz: '香蕉', py: 'xiāngjiāo', vi: 'quả chuối', mw: '根', mwPy: 'gēn', cost: 2, price: 5, cold: false },
   { id: 'orange', cat: 'fruit', hz: '橙子', py: 'chéngzi', vi: 'quả cam', mw: '个', mwPy: 'gè', cost: 3, price: 6, cold: false },
-  { id: 'strawberry', cat: 'fruit', hz: '草莓', py: 'cǎoméi', vi: 'dâu tây', mw: '盒', mwPy: 'hé', cost: 8, price: 15, cold: true },
-  { id: 'grape', cat: 'fruit', hz: '葡萄', py: 'pútao', vi: 'nho', mw: '串', mwPy: 'chuàn', cost: 7, price: 13, cold: true },
+  { id: 'strawberry', cat: 'fruit', hz: '草莓', py: 'cǎoméi', vi: 'dâu tây', mw: '盒', mwPy: 'hé', cost: 8, price: 15, cold: false },
+  { id: 'grape', cat: 'fruit', hz: '葡萄', py: 'pútao', vi: 'nho', mw: '串', mwPy: 'chuàn', cost: 7, price: 13, cold: false },
   { id: 'peach', cat: 'fruit', hz: '桃子', py: 'táozi', vi: 'quả đào', mw: '个', mwPy: 'gè', cost: 4, price: 8, cold: false },
   { id: 'pear', cat: 'fruit', hz: '梨', py: 'lí', vi: 'quả lê', mw: '个', mwPy: 'gè', cost: 3, price: 7, cold: false },
   { id: 'mango', cat: 'fruit', hz: '芒果', py: 'mángguǒ', vi: 'quả xoài', mw: '个', mwPy: 'gè', cost: 6, price: 12, cold: false },
   { id: 'lemon', cat: 'fruit', hz: '柠檬', py: 'níngméng', vi: 'chanh vàng', mw: '个', mwPy: 'gè', cost: 3, price: 6, cold: false },
   { id: 'pineapple', cat: 'fruit', hz: '菠萝', py: 'bōluó', vi: 'quả dứa (thơm)', mw: '个', mwPy: 'gè', cost: 8, price: 15, cold: false },
-  { id: 'cherry', cat: 'fruit', hz: '樱桃', py: 'yīngtáo', vi: 'quả anh đào', mw: '盒', mwPy: 'hé', cost: 11, price: 21, cold: true },
+  { id: 'cherry', cat: 'fruit', hz: '樱桃', py: 'yīngtáo', vi: 'quả anh đào', mw: '盒', mwPy: 'hé', cost: 11, price: 21, cold: false },
   { id: 'kiwi', cat: 'fruit', hz: '猕猴桃', py: 'míhóutáo', vi: 'quả kiwi', mw: '个', mwPy: 'gè', cost: 5, price: 10, cold: false },
-  { id: 'coconut', cat: 'fruit', hz: '椰子', py: 'yēzi', vi: 'quả dừa', mw: '个', mwPy: 'gè', cost: 7, price: 14, cold: true },
-  { id: 'lychee', cat: 'fruit', hz: '荔枝', py: 'lìzhī', vi: 'quả vải', mw: '袋', mwPy: 'dài', cost: 8, price: 16, cold: true },
+  { id: 'coconut', cat: 'fruit', hz: '椰子', py: 'yēzi', vi: 'quả dừa', mw: '个', mwPy: 'gè', cost: 7, price: 14, cold: false },
+  { id: 'lychee', cat: 'fruit', hz: '荔枝', py: 'lìzhī', vi: 'quả vải', mw: '袋', mwPy: 'dài', cost: 8, price: 16, cold: false },
   { id: 'dragonfruit', cat: 'fruit', hz: '火龙果', py: 'huǒlóngguǒ', vi: 'thanh long', mw: '个', mwPy: 'gè', cost: 7, price: 14, cold: false },
   { id: 'pomelo', cat: 'fruit', hz: '柚子', py: 'yòuzi', vi: 'quả bưởi', mw: '个', mwPy: 'gè', cost: 9, price: 17, cold: false },
   { id: 'tangerine', cat: 'fruit', hz: '橘子', py: 'júzi', vi: 'quả quýt', mw: '个', mwPy: 'gè', cost: 2, price: 5, cold: false },
-  { id: 'blueberry', cat: 'fruit', hz: '蓝莓', py: 'lánméi', vi: 'việt quất', mw: '盒', mwPy: 'hé', cost: 10, price: 19, cold: true },
+  { id: 'blueberry', cat: 'fruit', hz: '蓝莓', py: 'lánméi', vi: 'việt quất', mw: '盒', mwPy: 'hé', cost: 10, price: 19, cold: false },
   { id: 'avocado', cat: 'fruit', hz: '牛油果', py: 'niúyóuguǒ', vi: 'quả bơ', mw: '个', mwPy: 'gè', cost: 9, price: 17, cold: false },
 
   // ================= 2. 饮料 Đồ uống (20) =================
@@ -191,7 +191,7 @@ export const ITEMS = [
 
 export const ITEM_MAP = Object.fromEntries(ITEMS.map((i) => [i.id, i]));
 
-export const DAY1_STARTER_IDS = ['apple', 'water', 'watermelon', 'coffee', 'banana', 'milk', 'orange', 'tea'];
+export const DAY1_STARTER_IDS = ['apple', 'water', 'watermelon'];
 
 export const LEVELS = [
   { id: 'zero', title: 'Chân ướt chân ráo', desc: 'Chưa biết tiếng Trung — hiện đầy đủ Pinyin & gợi ý', showPinyin: true },

@@ -42,6 +42,7 @@ function createDefaultState() {
     robots: [], // owned robot ids
     lastPetCareDay: 0,
     lastRobotTrainDay: 0,
+    lastClearanceDay: 0,
     cloudBonusClaimed: false,
     avatar: {
       gender: 'female',
@@ -694,10 +695,7 @@ function walkDelta(dx) {
 
 function enterBuilding(id) {
   if (id === 'market') {
-    if (state.phase !== 'morning') {
-      showToast('Chiều rồi! Về tiệm mở cửa bán hàng trước nhé.');
-      return;
-    }
+    // Allow going to market anytime (morning for 3 new words + restock, or afternoon to restock old items!)
     openMarket();
   } else if (id === 'shop') {
     const totalStock = Object.values(state.inventory).reduce((a, b) => a + b, 0);
@@ -801,21 +799,25 @@ function startCatOnboarding(step) {
   }
 }
 
-// ---------- Screen 4: Wholesale Market ----------
+// ---------- Screen 4: Wholesale Market (Max 3 New Words + Easy Old-Item Restock) ----------
+const MAX_NEW_PER_TRIP = 3;
+const MAX_RESTOCK_PER_TRIP = 8;
+
 function openMarket() {
   showScreen('scrMarket');
   $('vendorSvg').innerHTML = renderVendor(58);
   $('marketReceipt').classList.add('hidden');
 
-  if (state.day === 1) {
+  if (state.day === 1 && Object.keys(state.vocab).length === 0) {
     $('marketPicker').classList.add('hidden');
     $('marketWorkArea').classList.remove('hidden');
     startMarketFlow(DAY1_STARTER_IDS, []);
   } else {
-    // Day 2+: let player pick up to 8 items
     $('marketWorkArea').classList.add('hidden');
     $('marketPicker').classList.remove('hidden');
-    pickerCat = 'all';
+    // Default to "Hàng cũ nhập bù" if player already finished morning trip or has empty stock, else "all"
+    const hasEmptyOld = Object.keys(state.vocab).some((id) => (state.inventory[id] || 0) <= 1);
+    pickerCat = state.phase !== 'morning' ? 'restock' : hasEmptyOld ? 'restock' : 'all';
     pickerSelected = suggestMarketItems();
     renderPicker();
   }
@@ -829,19 +831,21 @@ function getUnlockedItems() {
 function suggestMarketItems() {
   const pool = getUnlockedItems();
   const unseen = pool.filter((i) => !state.vocab[i.id]);
-  const lowStock = pool.filter((i) => state.vocab[i.id] && (state.inventory[i.id] || 0) <= 1);
-  const picks = [...shuffle(unseen).slice(0, 5), ...shuffle(lowStock).slice(0, 3)].map((i) => i.id);
-  const unique = [...new Set(picks)];
-  for (const item of shuffle(pool)) {
-    if (unique.length >= 6) break;
-    if (!unique.includes(item.id)) unique.push(item.id);
-  }
-  return unique.slice(0, 8);
+  const lowOld = pool
+    .filter((i) => state.vocab[i.id] && (state.inventory[i.id] || 0) <= 2)
+    .sort((a, b) => (state.inventory[a.id] || 0) - (state.inventory[b.id] || 0));
+
+  const newPicks = state.phase === 'morning' ? shuffle(unseen).slice(0, MAX_NEW_PER_TRIP) : [];
+  const oldPicks = lowOld.slice(0, 3);
+  return [...oldPicks.map((i) => i.id), ...newPicks.map((i) => i.id)];
 }
 
 function renderPicker() {
   const unlockedCats = new Set(CATEGORIES.filter((c) => c.unlockDay <= state.day).map((c) => c.id));
+  const oldLearnedCount = Object.keys(state.vocab).length;
+
   $('pickerCats').innerHTML = [
+    `<button type="button" class="cat-pill ${pickerCat === 'restock' ? 'active' : ''}" data-pcat="restock">📦 Hàng cũ (${oldLearnedCount})</button>`,
     `<button type="button" class="cat-pill ${pickerCat === 'all' ? 'active' : ''}" data-pcat="all">Tất cả</button>`,
     ...CATEGORIES.map((c) => {
       const locked = !unlockedCats.has(c.id);
@@ -861,37 +865,60 @@ function renderPicker() {
       };
     });
 
-  const list = pickerCat === 'all' ? ITEMS : ITEMS.filter((i) => i.cat === pickerCat);
-  $('pickerGrid').innerHTML = list
-    .map((item) => {
-      const cat = CATEGORIES.find((c) => c.id === item.cat);
-      const locked = cat.unlockDay > state.day;
-      const sel = pickerSelected.includes(item.id);
-      const stock = state.inventory[item.id] || 0;
-      return `
-        <button type="button" class="pick-card ${sel ? 'selected' : ''} ${locked ? 'locked' : ''}" data-pid="${item.id}" ${locked ? 'disabled' : ''}>
-          ${renderItemIcon(item.id, 34)}
-          <div style="min-width:0;flex:1;">
-            <div style="font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${item.vi}</div>
-            <div style="font-size:10.5px;color:var(--muted);">
-              ${locked ? `Mở ngày ${cat.unlockDay}` : `¥${item.cost} · tồn ${stock}`}
-            </div>
-          </div>
-        </button>`;
-    })
-    .join('');
+  let list;
+  if (pickerCat === 'restock') {
+    list = ITEMS.filter((i) => !!state.vocab[i.id]).sort(
+      (a, b) => (state.inventory[a.id] || 0) - (state.inventory[b.id] || 0)
+    );
+  } else if (pickerCat === 'all') {
+    list = ITEMS;
+  } else {
+    list = ITEMS.filter((i) => i.cat === pickerCat);
+  }
+
+  $('pickerGrid').innerHTML =
+    list.length === 0
+      ? '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--muted);">Chưa có món cũ nào trong danh mục này.</div>'
+      : list
+          .map((item) => {
+            const cat = CATEGORIES.find((c) => c.id === item.cat);
+            const locked = cat.unlockDay > state.day;
+            const isOld = !!state.vocab[item.id];
+            const sel = pickerSelected.includes(item.id);
+            const stock = state.inventory[item.id] || 0;
+            return `
+              <button type="button" class="pick-card ${sel ? 'selected' : ''} ${locked ? 'locked' : ''}" data-pid="${item.id}" ${locked ? 'disabled' : ''}>
+                ${renderItemIcon(item.id, 32)}
+                <div style="min-width:0;flex:1;">
+                  <div style="font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                    ${isOld ? `<span class="zh" style="color:#1F835F;">${item.hz}</span> ` : '✨ '}${item.vi}
+                  </div>
+                  <div style="font-size:10.5px;color:${stock === 0 && isOld ? '#D83232' : 'var(--muted)'};font-weight:${stock === 0 && isOld ? '800' : '600'};">
+                    ${locked ? `Mở ngày ${cat.unlockDay}` : isOld ? `¥${item.cost} · ${stock === 0 ? 'HẾT HÀNG!' : `tồn ${stock}`}` : `Từ mới · ¥${item.cost}`}
+                  </div>
+                </div>
+              </button>`;
+          })
+          .join('');
 
   $('pickerGrid')
     .querySelectorAll('[data-pid]')
     .forEach((b) => {
       b.onclick = () => {
         const id = b.dataset.pid;
+        const isOld = !!state.vocab[id];
         sound.play('click');
         if (pickerSelected.includes(id)) {
           pickerSelected = pickerSelected.filter((x) => x !== id);
         } else {
-          if (pickerSelected.length >= 8) {
-            showToast('Mỗi sáng chỉ chọn tối đa 8 món thôi nhé!');
+          const curNew = pickerSelected.filter((x) => !state.vocab[x]).length;
+          const curOld = pickerSelected.filter((x) => !!state.vocab[x]).length;
+          if (!isOld && curNew >= MAX_NEW_PER_TRIP) {
+            showToast(`Mỗi lần đi chợ học tối đa ${MAX_NEW_PER_TRIP} từ mới (vẫn chọn thêm hàng cũ thoải mái nhé!).`);
+            return;
+          }
+          if (isOld && curOld >= MAX_RESTOCK_PER_TRIP) {
+            showToast(`Mỗi chuyến nhập bù tối đa ${MAX_RESTOCK_PER_TRIP} món cũ nhé!`);
             return;
           }
           pickerSelected.push(id);
@@ -900,25 +927,36 @@ function renderPicker() {
       };
     });
 
-  $('pickerCount').textContent = `Đã chọn: ${pickerSelected.length}/8 món`;
+  const newCnt = pickerSelected.filter((x) => !state.vocab[x]).length;
+  const oldCnt = pickerSelected.filter((x) => !!state.vocab[x]).length;
+  $('pickerCount').textContent = `Từ mới: ${newCnt}/${MAX_NEW_PER_TRIP} · Nhập bù hàng cũ: ${oldCnt}/${MAX_RESTOCK_PER_TRIP}`;
   $('btnPickerGo').disabled = pickerSelected.length === 0;
 }
 
 function startMarketFlow(itemIds, clearanceIds = []) {
-  // Day 2+: add up to 3 learned words for Lão Bàng Clearance audio quiz (30% off!)
-  if (state.day >= 2 && clearanceIds.length === 0) {
+  // Run Lão Bàng Clearance audio quiz at most once per day (Day 2+)
+  if (state.day >= 2 && state.lastClearanceDay !== state.day && clearanceIds.length === 0) {
     const learned = Object.keys(state.vocab);
-    clearanceIds = shuffle(learned).slice(0, Math.min(3, learned.length));
+    clearanceIds = shuffle(learned).slice(0, Math.min(2, learned.length));
+    state.lastClearanceDay = state.day;
   }
+
+  // Order queue: restock old items first (fast qty pick), then learn the 3 new words!
+  const sortedQueue = [
+    ...itemIds.filter((id) => !!state.vocab[id]),
+    ...itemIds.filter((id) => !state.vocab[id]),
+  ];
+
+  const firstItemIsOld = sortedQueue.length > 0 && !!state.vocab[sortedQueue[0]];
 
   marketSession = {
     clearanceQueue: clearanceIds,
     clearanceIdx: 0,
     clearanceDiscount: 0,
-    queue: itemIds,
+    queue: sortedQueue,
     idx: 0,
-    step: clearanceIds.length > 0 ? 'clearance' : 'flash', // 'clearance' | 'flash' | 'quiz' | 'qty'
-    cart: [], // { id, qty, unitCost, totalCost, isNew }
+    step: clearanceIds.length > 0 ? 'clearance' : firstItemIsOld ? 'qty' : 'flash',
+    cart: [],
     newWordsCount: 0,
   };
   renderMarketStep();
@@ -989,7 +1027,8 @@ function renderMarketStep() {
             setTimeout(() => {
               ms.clearanceIdx++;
               if (ms.clearanceIdx >= ms.clearanceQueue.length) {
-                ms.step = 'flash';
+                const nextId = ms.queue[ms.idx];
+                ms.step = nextId && state.vocab[nextId] ? 'qty' : 'flash';
               }
               renderMarketStep();
             }, 650);
@@ -1155,7 +1194,8 @@ function renderMarketStep() {
           if (isNew) ms.newWordsCount++;
           ms.cart.push({ id: item.id, qty: q, unitCost, totalCost, isNew });
           ms.idx++;
-          ms.step = 'flash';
+          const nextId = ms.queue[ms.idx];
+          ms.step = nextId && state.vocab[nextId] ? 'qty' : 'flash';
           renderMarketStep();
         };
       });
@@ -1200,65 +1240,69 @@ function showMarketReceipt() {
   };
 }
 
-// ---------- Screen 5: Shop Interior & Checkout Mini-Game ----------
+// ---------- Screen 5: Shop Interior (3 Animated Walking Customers + Organized Shelves) ----------
+const SHOP_SLOT_X = [74, 174, 578]; // 3 clearly visible customer positions framing the order card
+
 function openShop() {
   showScreen('scrShop');
   $('shopKeeper').innerHTML = renderAvatar(state.avatar, { size: 78 });
   $('shopCounterName').textContent = state.shopName || 'Tiệm của bạn';
   $('checkoutOverlay').classList.add('hidden');
   $('thiefAlert').classList.add('hidden');
+  $('orderCard').classList.add('hidden');
+  $('orderHintBar').classList.add('hidden');
+  $('shopCustomers').innerHTML = '';
   $('regScreen').textContent = '¥ ----';
 
   const baseQuota = Math.min(14, 8 + state.day * 2);
   const quota = baseQuota + (hasRobotBuff('vipTraffic') ? 3 : 0);
   shopSession = {
     quota,
+    spawned: 0,
     served: 0,
     lost: 0,
     revenue: 0,
     tips: 0,
     cogs: 0,
     repGain: 0,
-    minute: 9 * 60, // 9:00
-    queue: [],
+    minute: 9 * 60,
+    slots: [null, null, null], // 3 concurrent customer slots
+    activeSlot: -1,
     activeCust: null,
     hintUsed: false,
     thiefSpawned: false,
     closed: false,
+    timers: [],
   };
 
   renderShelves();
   updateShopClock();
-  spawnNextCustomer();
+
+  // Walk in 3 customers from the left door (出口) staggered smoothly
+  for (let s = 0; s < 3; s++) {
+    const t = setTimeout(() => spawnCustomerIntoSlot(s), s * (shopSpeed === 2 ? 260 : 420));
+    shopSession.timers.push(t);
+  }
 }
 
 function renderShelves() {
-  // Include ALL stocked items (>0) plus recently learned items, NEVER slicing away stocked goods!
-  const allIds = [...new Set([...Object.keys(state.inventory), ...Object.keys(state.vocab)])]
-    .filter((id) => ITEM_MAP[id] && ((state.inventory[id] || 0) > 0 || state.vocab[id]));
+  // Deterministic, fixed-order categorization matching real convenience store layout:
+  // Shelf 1 (果蔬): ALL Fruits & Vegetables in fixed catalog order
+  // Shelf 2 (百货): ALL Non-cold Snacks, Spices, Dry goods, Daily items, Stationery + Dry Tea/Hot Cocoa
+  // Fridge  (冷饮): ALL Cold Drinks & Cold/Frozen items
+  const ownedIds = ITEMS.map((i) => i.id).filter(
+    (id) => (state.inventory[id] || 0) > 0 || state.vocab[id]
+  );
 
-  // Sort: stocked items first, then most sold / newest
-  const sortShelf = (a, b) => {
-    const qa = (state.inventory[a] || 0) > 0 ? 1 : 0;
-    const qb = (state.inventory[b] || 0) > 0 ? 1 : 0;
-    if (qa !== qb) return qb - qa;
-    return (state.soldCounts[b] || 0) - (state.soldCounts[a] || 0);
-  };
-
-  const coldIds = allIds.filter((id) => ITEM_MAP[id].cold).sort(sortShelf);
-  const dryIds = allIds.filter((id) => !ITEM_MAP[id].cold);
-
-  // Split dry items cleanly: today's newly imported items go to 新货 · Hàng mới, rest to 热卖 · Bán chạy
-  const todaySet = new Set(state.todayWords || []);
-  let hotIds = dryIds.filter((id) => !todaySet.has(id)).sort(sortShelf);
-  let newIds = dryIds.filter((id) => todaySet.has(id)).sort(sortShelf);
-
-  // Day 1 (when all items are todayWords), balance evenly across Hot and New shelves
-  if (hotIds.length === 0 && newIds.length > 0) {
-    const half = Math.ceil(newIds.length / 2);
-    hotIds = newIds.slice(0, half);
-    newIds = newIds.slice(half);
-  }
+  const produceIds = ownedIds.filter((id) => {
+    const it = ITEM_MAP[id];
+    return !it.cold && (it.cat === 'fruit' || it.cat === 'veg');
+  });
+  const coldIds = ownedIds.filter((id) => ITEM_MAP[id].cold);
+  const groceryIds = ownedIds.filter((id) => {
+    const it = ITEM_MAP[id];
+    return !it.cold && it.cat !== 'fruit' && it.cat !== 'veg';
+  });
 
   const renderSlot = (id, compact = false) => {
     const item = ITEM_MAP[id];
@@ -1273,9 +1317,15 @@ function renderShelves() {
 
   const denseCold = coldIds.length > 6;
   $('shelfCold').classList.toggle('dense', denseCold);
-  $('shelfHot').innerHTML = hotIds.map((id) => renderSlot(id, hotIds.length > 6)).join('') || '<div style="font-size:11px;color:#FFF8EA;padding:12px;">Trống</div>';
-  $('shelfNew').innerHTML = newIds.map((id) => renderSlot(id, newIds.length > 6)).join('') || '<div style="font-size:11px;color:#FFF8EA;padding:12px;">Trống</div>';
-  $('shelfCold').innerHTML = coldIds.map((id) => renderSlot(id, denseCold)).join('') || '<div style="font-size:11px;color:#6B4A3A;padding:12px;">Trống</div>';
+  $('shelfHot').innerHTML =
+    produceIds.map((id) => renderSlot(id, produceIds.length > 6)).join('') ||
+    '<div style="font-size:11px;color:#FFF8EA;padding:12px;">Chưa có trái cây/rau</div>';
+  $('shelfNew').innerHTML =
+    groceryIds.map((id) => renderSlot(id, groceryIds.length > 6)).join('') ||
+    '<div style="font-size:11px;color:#FFF8EA;padding:12px;">Chưa có tạp hoá</div>';
+  $('shelfCold').innerHTML =
+    coldIds.map((id) => renderSlot(id, denseCold)).join('') ||
+    '<div style="font-size:11px;color:#6B4A3A;padding:12px;">Chưa có đồ lạnh</div>';
 
   document.querySelectorAll('.shelf-item').forEach((btn) => {
     btn.onclick = () => onShelfClick(btn.dataset.sid);
@@ -1292,10 +1342,9 @@ function updateShopClock() {
   $('btnShopSpeed').textContent = `×${shopSpeed}`;
 }
 
-function buildCustomerOrder() {
+function buildCustomerOrder(excludeCustIds = []) {
   const stocked = Object.keys(state.inventory).filter((id) => state.inventory[id] > 0);
   const learned = Object.keys(state.vocab);
-  // 85% order something in stock, 15% order a learned item (might be out of stock!)
   let itemId;
   if (stocked.length > 0 && (Math.random() < 0.85 || learned.length === 0)) {
     itemId = stocked[Math.floor(Math.random() * stocked.length)];
@@ -1310,9 +1359,12 @@ function buildCustomerOrder() {
   const qty = stock >= 2 && Math.random() < 0.45 ? 2 : 1;
   const tpl = ORDER_TEMPLATES[Math.floor(Math.random() * ORDER_TEMPLATES.length)];
   const qz = qtyToChinese(qty, item.mw);
-  const cust = CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)];
+  const availCusts = CUSTOMERS.filter((c) => !excludeCustIds.includes(c.id));
+  const pool = availCusts.length > 0 ? availCusts : CUSTOMERS;
+  const cust = pool[Math.floor(Math.random() * pool.length)];
 
   return {
+    uid: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     cust,
     itemId,
     item,
@@ -1322,42 +1374,76 @@ function buildCustomerOrder() {
     vi: tpl.vi(qty, item.vi),
     totalPrice: qty * item.price,
     totalCost: qty * item.cost,
+    arrived: false,
+    el: null,
   };
 }
 
-function spawnNextCustomer() {
+function spawnCustomerIntoSlot(slotIdx) {
   if (!shopSession || shopSession.closed) return;
-
-  if (shopSession.served + shopSession.lost >= shopSession.quota) {
-    finishShopDay();
+  if (shopSession.spawned >= shopSession.quota) {
+    checkIfShopComplete();
     return;
   }
 
-  // Optional Thief Event in Stage 1 around customer 3-5
-  if (!state.guardHired && !shopSession.thiefSpawned && shopSession.served >= 2 && Math.random() < 0.32) {
-    triggerThiefEvent();
-    return;
-  }
+  const usedIds = shopSession.slots.filter(Boolean).map((o) => o.cust.id);
+  const order = buildCustomerOrder(usedIds);
+  order.slotIdx = slotIdx;
+  shopSession.spawned++;
+  shopSession.slots[slotIdx] = order;
 
-  const order = buildCustomerOrder();
+  const actor = document.createElement('div');
+  actor.className = 'cust-actor walking';
+  actor.style.left = '-48px';
+  actor.dataset.slot = String(slotIdx);
+  actor.innerHTML = `
+    <div class="cust-bubble zh hidden">${order.hz}</div>
+    <div class="cust-nameplate zh">${order.cust.regular ? '❤ ' : ''}${order.cust.name}</div>
+    <div class="cust-sprite">${renderCustomer(order.cust, { size: 68 })}</div>`;
+  actor.onclick = () => {
+    if (order.arrived && shopSession && !shopSession.closed && $('checkoutOverlay').classList.contains('hidden')) {
+      selectCustomerSlot(slotIdx, true);
+    }
+  };
+  order.el = actor;
+  $('shopCustomers').appendChild(actor);
+
+  // Trigger smooth walk animation from door (-48px) into assigned slot X
+  const targetX = SHOP_SLOT_X[slotIdx];
+  const walkDuration = shopSpeed === 2 ? 550 : 950;
+  actor.style.transitionDuration = `${walkDuration}ms`;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      actor.style.left = `${targetX}px`;
+    });
+  });
+
+  const arriveTimer = setTimeout(() => {
+    if (!shopSession || shopSession.closed || shopSession.slots[slotIdx] !== order) return;
+    order.arrived = true;
+    actor.classList.remove('walking');
+    actor.querySelector('.cust-bubble')?.classList.remove('hidden');
+
+    if (shopSession.activeSlot === -1 && $('checkoutOverlay').classList.contains('hidden') && $('thiefAlert').classList.contains('hidden')) {
+      selectCustomerSlot(slotIdx, true);
+    }
+  }, walkDuration + 40);
+  shopSession.timers.push(arriveTimer);
+}
+
+function selectCustomerSlot(slotIdx, speakNow = false) {
+  if (!shopSession || shopSession.closed) return;
+  const order = shopSession.slots[slotIdx];
+  if (!order || !order.arrived) return;
+
+  shopSession.activeSlot = slotIdx;
   shopSession.activeCust = order;
   shopSession.hintUsed = false;
 
-  // Render 2 customers framing the order card cleanly (left = active with speech bubble, right = waiting)
-  const neighbor = shuffle(CUSTOMERS.filter((c) => c.id !== order.cust.id))[0];
-  const line = [order.cust, neighbor];
-  $('shopCustomers').innerHTML = line
-    .map(
-      (c, idx) => `
-      <div class="cust-slot ${idx === 0 ? 'active' : ''}" style="opacity:${idx === 0 ? 1 : 0.82};">
-        ${idx === 0 ? `<div class="cust-bubble zh">${order.hz}</div>` : ''}
-        <div class="cust-nameplate zh">${c.regular ? '❤ ' : ''}${c.name}</div>
-        ${renderCustomer(c, { size: idx === 0 ? 70 : 62 })}
-      </div>`
-    )
-    .join('');
+  shopSession.slots.forEach((o, i) => {
+    if (o?.el) o.el.classList.toggle('active', i === slotIdx);
+  });
 
-  // Populate order card
   const lvlObj = LEVELS.find((l) => l.id === state.level) || LEVELS[0];
   $('orderCustName').textContent = `${order.cust.regular ? '❤ Khách quen · ' : ''}${order.cust.name} (${order.cust.vi})`;
   $('orderHz').textContent = order.hz;
@@ -1368,16 +1454,92 @@ function spawnNextCustomer() {
   $('orderCard').classList.remove('hidden');
   $('orderHintBar').classList.remove('hidden');
 
-  sound.speak(order.hz);
+  if (speakNow) sound.speak(order.hz);
 }
 
-function triggerThiefEvent() {
+function walkCustomerOut(order, boughtItem) {
+  if (!order || !order.el) return;
+  const actor = order.el;
+  actor.classList.remove('active');
+  actor.classList.add('leaving', 'walking');
+  actor.querySelector('.cust-bubble')?.classList.add('hidden');
+
+  if (boughtItem) {
+    // Show customer carrying brown paper bag with purchased item, walk to checkout counter, then exit!
+    const sprite = actor.querySelector('.cust-sprite');
+    if (sprite) sprite.innerHTML = renderCustomer(order.cust, { size: 68, carrying: order.itemId });
+    const toCounterMs = shopSpeed === 2 ? 420 : 680;
+    actor.style.transitionDuration = `${toCounterMs}ms`;
+    actor.style.left = '612px';
+
+    setTimeout(() => {
+      const exitMs = shopSpeed === 2 ? 680 : 1150;
+      actor.style.transitionDuration = `${exitMs}ms`;
+      actor.style.left = '-64px';
+      setTimeout(() => actor.remove(), exitMs + 60);
+    }, toCounterMs + 280);
+  } else {
+    const exitMs = shopSpeed === 2 ? 550 : 900;
+    actor.style.transitionDuration = `${exitMs}ms`;
+    actor.style.left = '-64px';
+    setTimeout(() => actor.remove(), exitMs + 60);
+  }
+}
+
+function advanceAfterCustomer(slotIdx, boughtItem) {
+  if (!shopSession || shopSession.closed) return;
+  const departing = shopSession.slots[slotIdx];
+  shopSession.slots[slotIdx] = null;
+  shopSession.activeSlot = -1;
+  shopSession.activeCust = null;
+  $('orderCard').classList.add('hidden');
+  $('orderHintBar').classList.add('hidden');
+
+  walkCustomerOut(departing, boughtItem);
+
+  if (shopSession.served + shopSession.lost >= shopSession.quota) {
+    setTimeout(finishShopDay, 700);
+    return;
+  }
+
+  // Optional Thief Event in Stage 1 around customer 3-5
+  if (!state.guardHired && !shopSession.thiefSpawned && shopSession.served >= 2 && Math.random() < 0.32) {
+    setTimeout(() => triggerThiefEvent(slotIdx), 450);
+    return;
+  }
+
+  // Refill vacated slot with a new walking customer!
+  const refillTimer = setTimeout(() => spawnCustomerIntoSlot(slotIdx), shopSpeed === 2 ? 320 : 520);
+  shopSession.timers.push(refillTimer);
+
+  // Immediately select another waiting customer in the shop if one is already standing!
+  const nextReady = shopSession.slots.findIndex((o) => o && o.arrived);
+  if (nextReady !== -1) {
+    setTimeout(() => selectCustomerSlot(nextReady, true), 260);
+  }
+}
+
+function checkIfShopComplete() {
+  if (!shopSession || shopSession.closed) return;
+  const anyLeft = shopSession.slots.some(Boolean);
+  if (!anyLeft && shopSession.spawned >= shopSession.quota) {
+    finishShopDay();
+  }
+}
+
+function triggerThiefEvent(refillSlotIdx = 0) {
   shopSession.thiefSpawned = true;
   $('orderCard').classList.add('hidden');
   $('orderHintBar').classList.add('hidden');
   $('thiefSvg').innerHTML = renderCustomer(null, { size: 56, thief: true });
   $('thiefAlert').classList.remove('hidden');
   sound.play('thief');
+
+  const resumeShop = () => {
+    spawnCustomerIntoSlot(refillSlotIdx);
+    const nextReady = shopSession.slots.findIndex((o) => o && o.arrived);
+    if (nextReady !== -1) selectCustomerSlot(nextReady, true);
+  };
 
   clearTimeout(thiefTimeout);
   thiefTimeout = setTimeout(() => {
@@ -1386,7 +1548,7 @@ function triggerThiefEvent() {
     shopSession.lost++;
     updateHud();
     showToast('Ôi không! Kẻ trộm chạy thoát mất ¥15! (Lên GĐ2 thuê Anh Hổ bảo vệ nhé)');
-    spawnNextCustomer();
+    resumeShop();
   }, 5500);
 
   $('btnCatchThief').onclick = () => {
@@ -1398,7 +1560,7 @@ function triggerThiefEvent() {
     state.rep += 15;
     updateHud();
     showToast('站住！Bắt gọn kẻ trộm! +15 Uy tín!');
-    setTimeout(spawnNextCustomer, 600);
+    setTimeout(resumeShop, 500);
   };
 }
 
@@ -1495,8 +1657,8 @@ function openCheckoutMiniGame(ord) {
 
     setTimeout(() => {
       $('checkoutOverlay').classList.add('hidden');
-      spawnNextCustomer();
-    }, 520);
+      advanceAfterCustomer(ord.slotIdx, true);
+    }, 450);
   };
 
   choicesEl.querySelectorAll('[data-pidx]').forEach((btn) => {
@@ -1540,12 +1702,13 @@ function handleOutOfStock() {
   shopSession.minute += Math.round(480 / shopSession.quota);
   updateHud();
   updateShopClock();
-  setTimeout(spawnNextCustomer, 480);
+  setTimeout(() => advanceAfterCustomer(ord.slotIdx, false), 380);
 }
 
 function finishShopDay() {
   if (!shopSession) return;
   shopSession.closed = true;
+  (shopSession.timers || []).forEach((t) => clearTimeout(t));
   clearInterval(checkoutTimer);
   clearTimeout(thiefTimeout);
   persistState();
