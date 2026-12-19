@@ -7,6 +7,7 @@ import {
   ITEMS,
   LEVELS,
   LICENSE_EXAMS,
+  MEASURE_WORDS,
   ORDER_TEMPLATES,
   PET_CARE_QUIZZES,
   PETS,
@@ -1027,11 +1028,12 @@ function renderMarketStep() {
         <span class="flash-py">${item.py}</span>
         <button type="button" class="speak-btn" id="btnFlashSpeak">🔊</button>
       </div>
-      <div class="flash-vi">${item.vi} · lượng từ: <strong class="zh">${item.mw}</strong> (${item.mwPy})</div>
+      <div class="flash-vi">${item.vi} · lượng từ: <button type="button" class="link-btn" id="btnFlashMw" style="font-size:14px;"><strong class="zh">${item.mw}</strong> (${item.mwPy}) ⓘ</button></div>
       <button type="button" class="btn btn-mint" id="btnFlashNext">Nhớ rồi, kiểm tra nhanh ▶</button>`;
 
     sound.speak(item.hz);
     $('btnFlashSpeak').onclick = () => sound.speak(item.hz);
+    $('btnFlashMw').onclick = () => { sound.play('click'); openMeasureModal(item.mw); };
     $('btnFlashNext').onclick = () => {
       sound.play('click');
       ms.step = 'quiz';
@@ -1122,7 +1124,7 @@ function renderMarketStep() {
       <div class="qty-row" style="justify-content:center;" id="qtyChoices">
         ${qtys
           .map((q) => {
-            const qz = qtyToChinese(q);
+            const qz = qtyToChinese(q, item.mw);
             const total = q * unitCost;
             return `<button type="button" class="qty-btn" data-qty="${q}">
               <strong class="zh">${qz.hz}${item.mw}</strong>
@@ -1131,8 +1133,10 @@ function renderMarketStep() {
             </button>`;
           })
           .join('')}
-      </div>`;
+      </div>
+      <button type="button" class="link-btn" id="btnQtyMwHelp" style="font-size:12px;">📏 Tại sao dùng lượng từ <strong class="zh">${item.mw}</strong> (${item.mwPy})? Xem bảng lượng từ</button>`;
 
+    $('btnQtyMwHelp').onclick = () => { sound.play('click'); openMeasureModal(item.mw); };
     $('qtyChoices')
       .querySelectorAll('[data-qty]')
       .forEach((btn) => {
@@ -1146,7 +1150,7 @@ function renderMarketStep() {
             return;
           }
           sound.play('coin');
-          const qz = qtyToChinese(q);
+          const qz = qtyToChinese(q, item.mw);
           sound.speak(`${qz.hz}${item.mw}${item.hz}`);
           if (isNew) ms.newWordsCount++;
           ms.cart.push({ id: item.id, qty: q, unitCost, totalCost, isNew });
@@ -1284,7 +1288,7 @@ function updateShopClock() {
   const m = shopSession.minute % 60;
   const hh = String(h).padStart(2, '0');
   const mm = String(m).padStart(2, '0');
-  $('hudShopClock').textContent = `${hh}:${mm} · Đã bán ${shopSession.served}/${shopSession.quota}`;
+  $('hudShopClock').textContent = `${hh}:${mm} · ${shopSession.served}/${shopSession.quota}`;
   $('btnShopSpeed').textContent = `×${shopSpeed}`;
 }
 
@@ -1305,7 +1309,7 @@ function buildCustomerOrder() {
   const stock = state.inventory[itemId] || 0;
   const qty = stock >= 2 && Math.random() < 0.45 ? 2 : 1;
   const tpl = ORDER_TEMPLATES[Math.floor(Math.random() * ORDER_TEMPLATES.length)];
-  const qz = qtyToChinese(qty);
+  const qz = qtyToChinese(qty, item.mw);
   const cust = CUSTOMERS[Math.floor(Math.random() * CUSTOMERS.length)];
 
   return {
@@ -1339,15 +1343,16 @@ function spawnNextCustomer() {
   shopSession.activeCust = order;
   shopSession.hintUsed = false;
 
-  // Render waiting customers visually (active + 2 browsing neighbors)
-  const neighbors = shuffle(CUSTOMERS.filter((c) => c.id !== order.cust.id)).slice(0, 2);
-  const line = [order.cust, neighbors[0], neighbors[1]];
+  // Render 2 customers framing the order card cleanly (left = active with speech bubble, right = waiting)
+  const neighbor = shuffle(CUSTOMERS.filter((c) => c.id !== order.cust.id))[0];
+  const line = [order.cust, neighbor];
   $('shopCustomers').innerHTML = line
     .map(
       (c, idx) => `
-      <div class="cust-slot ${idx === 0 ? 'active' : ''}" style="opacity:${idx === 0 ? 1 : 0.78};">
+      <div class="cust-slot ${idx === 0 ? 'active' : ''}" style="opacity:${idx === 0 ? 1 : 0.82};">
+        ${idx === 0 ? `<div class="cust-bubble zh">${order.hz}</div>` : ''}
         <div class="cust-nameplate zh">${c.regular ? '❤ ' : ''}${c.name}</div>
-        ${renderCustomer(c, { size: idx === 0 ? 74 : 62 })}
+        ${renderCustomer(c, { size: idx === 0 ? 70 : 62 })}
       </div>`
     )
     .join('');
@@ -1810,8 +1815,9 @@ function renderExamQuestion() {
     });
 }
 
-// ---------- Modals: Vocab, Auth/OTP, Settings, Tutorial, Tea, Leaderboard ----------
+// ---------- Modals: Vocab, Measure Words, Auth/OTP, Settings, Tutorial, Tea, Leaderboard ----------
 let vocabCat = 'all';
+let vocabLevelFilter = 0; // 0 = all, 1 = Gặp, 2 = Nhận ra, 3 = Thuộc
 
 function openVocabModal() {
   $('modVocab').classList.remove('hidden');
@@ -1824,7 +1830,19 @@ function renderVocabModal() {
   const recog = learnedIds.filter((id) => state.vocab[id].level === 2).length;
   const mastered = learnedIds.filter((id) => state.vocab[id].level === 3).length;
 
-  $('vocabStats').innerHTML = `<strong>${learnedIds.length} từ đã gặp</strong> · 🟡 ${seen} Gặp · 🔵 ${recog} Nhận ra · 🟢 ${mastered} Thuộc`;
+  $('vocabStats').innerHTML = `
+    <div class="srs-filter-row">
+      <button type="button" class="srs-pill ${vocabLevelFilter === 0 ? 'active' : ''}" data-vlvl="0">${learnedIds.length} từ</button>
+      <button type="button" class="srs-pill ${vocabLevelFilter === 1 ? 'active' : ''}" data-vlvl="1">🟡 ${seen} Gặp</button>
+      <button type="button" class="srs-pill ${vocabLevelFilter === 2 ? 'active' : ''}" data-vlvl="2">🔵 ${recog} Nhận ra</button>
+      <button type="button" class="srs-pill ${vocabLevelFilter === 3 ? 'active' : ''}" data-vlvl="3">🟢 ${mastered} Thuộc</button>
+    </div>`;
+
+  $('vocabStats')
+    .querySelectorAll('[data-vlvl]')
+    .forEach((b) => {
+      b.onclick = () => { vocabLevelFilter = Number(b.dataset.vlvl); sound.play('click'); renderVocabModal(); };
+    });
 
   $('vocabCats').innerHTML = [
     `<button type="button" class="lic-cat-btn ${vocabCat === 'all' ? 'active' : ''}" data-vcat="all"><span>Tất cả</span><span>${learnedIds.length}</span></button>`,
@@ -1841,16 +1859,23 @@ function renderVocabModal() {
       b.onclick = () => { vocabCat = b.dataset.vcat; sound.play('click'); renderVocabModal(); };
     });
 
-  const shown = learnedIds.filter((id) => vocabCat === 'all' || ITEM_MAP[id]?.cat === vocabCat);
+  const shown = learnedIds.filter(
+    (id) =>
+      (vocabCat === 'all' || ITEM_MAP[id]?.cat === vocabCat) &&
+      (vocabLevelFilter === 0 || state.vocab[id]?.level === vocabLevelFilter)
+  );
   $('vocabGrid').innerHTML =
     shown.length === 0
-      ? '<div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:32px;">Chưa có từ nào — ra Chợ sỉ nhập hàng để bắt đầu học nhé!</div>'
+      ? '<div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:32px;">Chưa có từ nào trong mục này — ra Chợ sỉ nhập hàng để học thêm nhé!</div>'
       : shown
           .map((id) => {
             const it = ITEM_MAP[id];
-            const lvl = state.vocab[id].level;
+            const rec = state.vocab[id];
+            const lvl = rec.level;
+            const stale = state.day - (rec.lastDay || state.day) >= 2 && lvl < 3;
             return `
               <button type="button" class="vocab-card" data-vspeak="${it.hz}">
+                ${stale ? '<span class="forget-dot" title="Lâu chưa gặp lại, dễ quên"></span>' : ''}
                 <div class="srs-dots">
                   <span class="srs-dot ${lvl >= 1 ? (lvl === 1 ? 'seen' : 'on') : ''}"></span>
                   <span class="srs-dot ${lvl >= 2 ? 'on' : ''}"></span>
@@ -1858,7 +1883,7 @@ function renderVocabModal() {
                 </div>
                 <div>${renderItemIcon(id, 30)}</div>
                 <div class="zh" style="font-size:15px;font-weight:900;">${it.hz}</div>
-                <div style="font-size:11px;color:#1F835F;font-weight:700;">${it.py}</div>
+                <div style="font-size:11px;color:#1F835F;font-weight:700;">${it.py} · <span class="zh">${it.mw}</span></div>
                 <div style="font-size:11px;color:var(--muted);">${it.vi}</div>
               </button>`;
           })
@@ -1869,6 +1894,53 @@ function renderVocabModal() {
     .forEach((b) => {
       b.onclick = () => sound.speak(b.dataset.vspeak);
     });
+}
+
+function openMeasureModal(highlightMw = null) {
+  $('modMeasure').classList.remove('hidden');
+  // Put highlighted measure word first if requested from Flashcard/Market
+  const list = highlightMw
+    ? [...MEASURE_WORDS.filter((m) => m.mw === highlightMw), ...MEASURE_WORDS.filter((m) => m.mw !== highlightMw)]
+    : MEASURE_WORDS;
+
+  $('measureGrid').innerHTML = list
+    .map((m) => {
+      const isHi = highlightMw && m.mw === highlightMw;
+      const sampleHtml = (m.sampleIds || [])
+        .map((id) => {
+          const it = ITEM_MAP[id];
+          if (!it) return '';
+          const q1 = qtyToChinese(1, m.mw);
+          return `<button type="button" class="mw-sample-chip" data-mwspeak="${q1.hz}${m.mw}${it.hz}" title="${q1.py} ${m.py} ${it.py}">
+            ${renderItemIcon(id, 16)} <span class="zh">${it.hz}</span> (${it.vi})
+          </button>`;
+        })
+        .join('');
+
+      return `
+        <div class="mw-card ${isHi ? 'highlight' : ''}">
+          <div class="mw-card-head">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              <span class="mw-badge-zh zh">${m.mw}</span>
+              <div style="min-width:0;">
+                <div style="font-size:13px;font-weight:900;color:#1F835F;">${m.py} · <span style="color:var(--ink);">${m.vi}</span></div>
+                <div style="font-size:11.5px;color:#C24E00;font-weight:800;">VD: <span class="zh">${m.exampleHz}</span> (${m.examplePy})</div>
+              </div>
+            </div>
+            <button type="button" class="speak-btn" style="width:30px;height:30px;font-size:14px;" data-mwspeak="${m.exampleHz}" title="Nghe ví dụ">🔊</button>
+          </div>
+          <div style="font-size:11px;color:var(--muted);line-height:1.4;">${m.rule}</div>
+          <div class="mw-samples">${sampleHtml}</div>
+        </div>`;
+    })
+    .join('');
+
+  $('measureGrid')
+    .querySelectorAll('[data-mwspeak]')
+    .forEach((b) => {
+      b.onclick = () => sound.speak(b.dataset.mwspeak);
+    });
+  $('measureGrid').scrollTop = 0;
 }
 
 function openAuthModal(mode = 'save') {
@@ -2408,6 +2480,16 @@ function bindEvents() {
   };
   $('btnCloseShopEarly').onclick = () => {
     sound.play('click');
+    const rem = shopSession ? Math.max(0, shopSession.quota - shopSession.served - shopSession.lost) : 0;
+    $('closeShopMsg').textContent =
+      rem > 0
+        ? `Còn ${rem} lượt khách nữa là hết ngày! Bạn muốn bán tiếp hay đóng cửa sớm để tổng kết sổ cuối ngày?`
+        : 'Bạn muốn đóng cửa tiệm để xem sổ cuối ngày ngay bây giờ?';
+    $('modCloseShop').classList.remove('hidden');
+  };
+  $('btnConfirmCloseShop').onclick = () => {
+    sound.play('click');
+    $('modCloseShop').classList.add('hidden');
     finishShopDay();
   };
 
@@ -2422,6 +2504,8 @@ function bindEvents() {
 
   // HUD & Settings
   $('btnOpenVocab').onclick = () => { sound.play('click'); openVocabModal(); };
+  $('btnOpenMeasure').onclick = () => { sound.play('click'); openMeasureModal(); };
+  $('btnVocabMeasure').onclick = () => { sound.play('click'); $('modVocab').classList.add('hidden'); openMeasureModal(); };
   $('btnCloudStatus').onclick = () => { sound.play('click'); openAuthModal('save'); };
   $('gearBtn').onclick = () => { sound.play('click'); $('modSettings').classList.remove('hidden'); };
   $('muteBtn').onclick = () => {
@@ -2469,6 +2553,7 @@ function bindEvents() {
 
   $('btnOpenTut').onclick = () => { $('modSettings').classList.add('hidden'); openTutorial(0); };
   $('btnSettingsVocab').onclick = () => { $('modSettings').classList.add('hidden'); openVocabModal(); };
+  $('btnSettingsMeasure').onclick = () => { $('modSettings').classList.add('hidden'); openMeasureModal(); };
   $('btnSettingsCloud').onclick = () => { $('modSettings').classList.add('hidden'); openAuthModal('save'); };
   $('btnResetGame').onclick = async () => {
     if (!confirm('Xoá toàn bộ tiến trình tiệm hiện tại để chơi lại từ đầu?')) return;

@@ -318,12 +318,44 @@ export const STAGES = [
   { stage: 4, zh: '唐人街总店', vi: 'Tổng đại lý Phố Tàu', nextRep: null, nextMoney: null, nextZh: null },
 ];
 
-// ---------- Chinese Numbers (1 - 999) ----------
+// ---------- Comprehensive Chinese Measure Words Reference (量词表) ----------
+export const MEASURE_WORDS = [
+  { mw: '个', py: 'gè', vi: 'cái / quả / chiếc (lượng từ vạn năng)', rule: 'Dùng phổ biến nhất cho trái cây tròn, đồ vật nói chung, bánh mì, cái bát, cái cốc, cặp sách...', exampleHz: '一个苹果', examplePy: 'yí gè píngguǒ', sampleIds: ['apple', 'watermelon', 'bread', 'bowl'] },
+  { mw: '瓶', py: 'píng', vi: 'chai / lọ', rule: 'Dùng cho chất lỏng hoặc gia vị đựng trong chai, lọ (nước lọc, nước tương, dầu ăn, mật ong, dầu gội...).', exampleHz: '两瓶水', examplePy: 'liǎng píng shuǐ', sampleIds: ['water', 'cola', 'soysauce', 'honey'] },
+  { mw: '杯', py: 'bēi', vi: 'cốc / ly', rule: 'Dùng cho đồ uống rót ra ly/cốc (cà phê, trà sữa, sữa đậu nành, trà chanh, pudding...).', exampleHz: '一杯咖啡', examplePy: 'yì bēi kāfēi', sampleIds: ['coffee', 'milktea', 'lemontea', 'hotchoco'] },
+  { mw: '根', py: 'gēn', vi: 'quả / củ / cây / thanh (vật thon dài)', rule: 'Dùng cho vật có hình dáng thon, dài, mảnh như chuối, dưa chuột, cà rốt, bắp ngô, xúc xích, cây nến.', exampleHz: '一根香蕉', examplePy: 'yì gēn xiāngjiāo', sampleIds: ['banana', 'cucumber', 'carrot', 'sausage'] },
+  { mw: '盒', py: 'hé', vi: 'hộp (hộp giấy / hộp nhỏ)', rule: 'Dùng cho thực phẩm, đồ uống đóng hộp (sữa bò, trà lá, dâu tây, bánh quy, trứng gà, sủi cảo...).', exampleHz: '一盒牛奶', examplePy: 'yì hé niúnǎi', sampleIds: ['milk', 'tea', 'strawberry', 'egg'] },
+  { mw: '包', py: 'bāo', vi: 'gói / bịch nhỏ', rule: 'Dùng cho hàng đóng gói kín dạng gói nhỏ (snack, kẹo, muối, đường, khăn giấy, mì ăn liền...).', exampleHz: '一包薯片', examplePy: 'yì bāo shǔpiàn', sampleIds: ['chips', 'candy', 'tissue', 'instantnoodle'] },
+  { mw: '袋', py: 'dài', vi: 'túi / bao (lớn hơn 包)', rule: 'Dùng cho ngũ cốc, hạt, bột, trái cây đựng trong túi/bao (gạo, bột mì, đậu đỏ, táo đỏ, bánh trôi...).', exampleHz: '一袋米', examplePy: 'yí dài mǐ', sampleIds: ['rice', 'flour', 'redbean', 'lychee'] },
+  { mw: '块', py: 'kuài', vi: 'miếng / cục / thanh / đồng tiền', rule: 'Dùng cho vật cắt thành miếng/khối (bánh kem, đậu phụ, sô cô la, xà phòng, cục tẩy) VÀ dùng để đọc giá tiền (十块 = 10 đồng)!', exampleHz: '一块蛋糕', examplePy: 'yí kuài dàngāo', sampleIds: ['cake', 'chocolate', 'tofu', 'eraser'] },
+  { mw: '把', py: 'bǎ', vi: 'cái (có tay cầm) / bó (nắm tay)', rule: 'Dùng cho đồ vật có cán/tay cầm (ô dù, kéo, bàn chải, lược, thước kẻ) hoặc rau bó thành nắm (rau cải, hành lá).', exampleHz: '一把雨伞', examplePy: 'yì bǎ yǔsǎn', sampleIds: ['umbrella', 'scissors', 'toothbrush', 'spinach'] },
+  { mw: '支', py: 'zhī', vi: 'cây / tuýp (hình trụ mảnh)', rule: 'Dùng cho bút viết các loại (bút bi, bút chì, bút lông) hoặc tuýp kem đánh răng.', exampleHz: '一支铅笔', examplePy: 'yì zhī qiānbǐ', sampleIds: ['pen', 'pencil', 'brush', 'toothpaste'] },
+  { mw: '本', py: 'běn', vi: 'quyển / cuốn', rule: 'Dùng cho sách vở, tài liệu đóng gáy thành quyển (sách, sổ tay, từ điển, lịch bàn, giấy ghi chú).', exampleHz: '一本书', examplePy: 'yì běn shū', sampleIds: ['book', 'notebook', 'dictionary', 'calendar'] },
+  { mw: '棵', py: 'kē', vi: 'cây / bắp (thực vật có gốc)', rule: 'Dùng cho rau cải nguyên cây/bắp (cải thảo, súp lơ xanh, rau xà lách) và cây cối nói chung.', exampleHz: '一棵白菜', examplePy: 'yì kē báicài', sampleIds: ['cabbage', 'broccoli', 'lettuce'] },
+  { mw: '罐', py: 'guàn', vi: 'lon / hũ / lọ kín', rule: 'Dùng cho đồ uống đóng lon hoặc đồ phết đựng trong hũ (bia lon, trà thảo mộc, bơ đậu phộng, mứt).', exampleHz: '一罐啤酒', examplePy: 'yí guàn píjiǔ', sampleIds: ['beer', 'herbaltea', 'peanutbutter', 'jam'] },
+  { mw: '双', py: 'shuāng', vi: 'đôi / cặp (đi liền 2 chiếc)', rule: 'Dùng cho đồ vật luôn đi thành đôi (đôi đũa, đôi dép, đôi giày, đôi tất).', exampleHz: '一双筷子', examplePy: 'yì shuāng kuàizi', sampleIds: ['chopsticks', 'slippers'] },
+  { mw: '串', py: 'chuàn', vi: 'chùm / xâu', rule: 'Dùng cho vật mọc thành chùm hoặc xâu thành chuỗi (chùm nho, xâu thịt nướng, chuỗi hạt).', exampleHz: '一串葡萄', examplePy: 'yí chuàn pútao', sampleIds: ['grape'] },
+  { mw: '条', py: 'tiáo', vi: 'cái / chiếc (mềm, dài)', rule: 'Dùng cho vật dẹt, mềm và dài (khăn mặt, cái quần, con cá, con đường).', exampleHz: '一条毛巾', examplePy: 'yì tiáo máojīn', sampleIds: ['towel'] },
+  { mw: '头', py: 'tóu', vi: 'củ (tỏi) / con (gia súc lớn)', rule: 'Trong nhà bếp đặc biệt dùng cho nguyên củ tỏi (一头蒜); ngoài ra dùng cho trâu, bò, lợn.', exampleHz: '一头蒜', examplePy: 'yì tóu suàn', sampleIds: ['garlic'] },
+  { mw: '张', py: 'zhāng', vi: 'tờ / tấm / chiếc (bề mặt phẳng)', rule: 'Dùng cho vật mỏng phẳng (tờ giấy, bức ảnh, tấm vé) hoặc đồ có mặt phẳng (bàn, giường).', exampleHz: '一张纸', examplePy: 'yì zhāng zhǐ', sampleIds: ['paper'] },
+  { mw: '卷', py: 'juǎn', vi: 'cuộn', rule: 'Dùng cho vật cuộn tròn lại (cuộn băng dính, cuộn giấy vệ sinh, cuộn phim).', exampleHz: '一卷胶带', examplePy: 'yì juǎn jiāodài', sampleIds: ['tape'] },
+  { mw: '面', py: 'miàn', vi: 'chiếc / tấm (bề mặt phản chiếu)', rule: 'Dùng cho gương soi, lá cờ, bức tường, cái trống.', exampleHz: '一面镜子', examplePy: 'yí miàn jìngzi', sampleIds: ['mirror'] },
+  { mw: '节', py: 'jié', vi: 'viên (pin) / tiết (học) / toa (tàu)', rule: 'Dùng cho viên pin hình trụ (一节电池), tiết học (一节课) hoặc đốt tre.', exampleHz: '一节电池', examplePy: 'yì jié diànchí', sampleIds: ['battery'] },
+  { mw: '桶', py: 'tǒng', vi: 'thùng / xô / hộp trụ lớn', rule: 'Dùng cho đồ đựng trong thùng hoặc cốc giấy lớn (bỏng ngô, mì ly lớn, thùng nước).', exampleHz: '一桶爆米花', examplePy: 'yì tǒng bàomǐhuā', sampleIds: ['popcorn'] },
+];
+
+// ---------- Chinese Numbers (1 - 999) + Tone Sandhi for 一 ----------
 const DIGITS_HZ = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
 const DIGITS_PY = ['líng', 'yī', 'èr', 'sān', 'sì', 'wǔ', 'liù', 'qī', 'bā', 'jiǔ'];
 
-export function qtyToChinese(n) {
-  if (n === 1) return { hz: '一', py: 'yī' };
+// Fourth-tone (falling) measure words trigger 一 -> yí; 1st/2nd/3rd tones trigger 一 -> yì
+const FOURTH_TONE_MW = new Set(['个', '袋', '块', '串', '罐', '面']);
+
+export function qtyToChinese(n, mw = '') {
+  if (n === 1) {
+    if (!mw) return { hz: '一', py: 'yī' };
+    return { hz: '一', py: FOURTH_TONE_MW.has(mw) ? 'yí' : 'yì' };
+  }
   if (n === 2) return { hz: '两', py: 'liǎng' };
   if (n === 3) return { hz: '三', py: 'sān' };
   if (n === 4) return { hz: '四', py: 'sì' };

@@ -85,11 +85,11 @@ export function renderAvatar(cfg, opts = {}) {
   // Accessories
   let accSvg = '';
   if (accessory === 'melon') {
-    accSvg = `<path d="M32 27 C34 15 66 15 68 27 Z" fill="#C83E3B" stroke="${INK}" stroke-width="3"/>
-      <circle cx="50" cy="16" r="3.5" fill="#F2C14E" stroke="${INK}" stroke-width="2.2"/>`;
+    accSvg = `<path d="M30 25 A20 13 0 0 1 70 25 Z" fill="#C83E3B" stroke="${INK}" stroke-width="3"/>
+      <circle cx="50" cy="11" r="3.6" fill="#F2C14E" stroke="${INK}" stroke-width="2.2"/>`;
   } else if (accessory === 'bamboo') {
-    accSvg = `<path d="M14 31 L50 11 L86 31 Z" fill="#E6C37A" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
-      <line x1="25" y1="26" x2="75" y2="26" stroke="#B88E42" stroke-width="2"/>`;
+    accSvg = `<path d="M12 28 L50 8 L88 28 Z" fill="#E6C37A" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
+      <line x1="23" y1="23" x2="77" y2="23" stroke="#B88E42" stroke-width="2"/>`;
   } else if (accessory === 'flower') {
     accSvg = `<g transform="translate(69,28)">
       <circle cx="0" cy="-4" r="4" fill="#FF7C8A" stroke="${INK}" stroke-width="2"/>
