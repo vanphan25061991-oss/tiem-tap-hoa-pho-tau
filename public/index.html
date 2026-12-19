@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800;900&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=9" />
+  <link rel="stylesheet" href="/css/style.css?v=11" />
 </head>
 <body>
   <canvas id="snowCanvas"></canvas>
@@ -308,7 +308,7 @@
             </div>
             <div class="timer-bar"><div class="timer-fill" id="checkoutTimerFill" style="width:100%;"></div></div>
             <div class="quiz-grid" id="checkoutChoices" style="max-width:none;margin-top:4px;"></div>
-            <div class="cheat-sheet">
+            <div class="cheat-sheet" id="checkoutCheatSheet">
               <strong>一</strong>1 · <strong>二</strong>2 · <strong>三</strong>3 · <strong>四</strong>4 · <strong>五</strong>5 · <strong>六</strong>6 · <strong>七</strong>7 · <strong>八</strong>8 · <strong>九</strong>9 · <strong>十</strong>10<br/>
               Ví dụ: 十三 = 10 + 3 = 13 · 三十 = 3 × 10 = 30 · 块 kuài = đồng
             </div>
@@ -326,8 +326,10 @@
             </div>
             <div class="ledger-row"><span>营业额 Doanh thu</span><span style="color:#1F835F;" id="lgRev">+¥0</span></div>
             <div class="ledger-row"><span>小费 Tip đọc giá</span><span style="color:#1F835F;" id="lgTip">+¥0</span></div>
+            <div class="ledger-row" id="lgRegularRow"><span>熟客 ❤ Khách quen hài lòng</span><span style="color:#C45A00;" id="lgRegular">0/0 · tip +¥0</span></div>
             <div class="ledger-row"><span>成本 Giá vốn hàng đã bán</span><span style="color:var(--red);" id="lgCost">-¥0</span></div>
             <div class="ledger-row"><span>损失 Khách bỏ đi</span><span style="color:var(--red);" id="lgLost">0 khách</span></div>
+            <div class="ledger-row hidden" id="lgThiefRow"><span>小偷 Bị trộm hàng</span><span style="color:var(--red);" id="lgThief">0 món</span></div>
             <div style="font-size:11.5px;color:var(--muted);margin-top:8px;">Hàng còn trên kệ được giữ nguyên sang ngày mai.</div>
             <div class="ledger-total">
               <span>利润 Lãi hôm nay</span>
@@ -351,7 +353,7 @@
             <div style="background:var(--mintl);border-radius:12px;padding:10px 12px;">
               <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:800;margin-bottom:6px;">
                 <span>Từ đã gặp</span>
-                <span style="color:#1F835F;" id="lgWordsRatio">0/80 từ</span>
+                <span style="color:#1F835F;" id="lgWordsRatio">0/160 từ</span>
               </div>
               <div class="progress-track"><div class="progress-fill" id="lgWordsFill" style="width:0%"></div></div>
               <div style="font-size:11px;color:var(--muted);margin-top:6px;" id="lgSrsLine">Gặp 0 · Nhận ra 0 · Thuộc 0</div>
@@ -401,31 +403,53 @@
       <!-- ================= SCREEN 8: BUSINESS LICENSES ================= -->
       <section id="scrLicence" class="screen">
         <div class="panel lic-panel">
-          <div class="ribbon"><span class="brush">营业执照</span> <span>Giấy phép kinh doanh · Văn phòng Phố Tàu</span></div>
+          <div class="ribbon lic-ribbon">
+            <span style="display:inline-flex;align-items:center;gap:8px;"><span style="font-size:16px;">📋</span><span class="brush">营业执照</span> <span>Giấy phép</span></span>
+            <span style="font-size:11.5px;font-weight:700;opacity:0.95;">Văn phòng Phố Tàu · thi dịch 10 câu để được cấp phép</span>
+          </div>
           <button type="button" class="modal-close-x" id="btnCloseLic">✕</button>
 
           <div class="lic-cats" id="licCatList"></div>
 
           <div style="display:flex;flex-direction:column;min-height:0;overflow:hidden;">
             <div id="licOverview" style="display:flex;flex-direction:column;flex:1;overflow:hidden;">
-              <div style="background:var(--mintl);border-radius:12px;padding:8px 12px;display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-                <div>
-                  <strong id="licCatHeadline" style="font-size:13.5px;">Trái cây đã bán được: 0/10 món</strong>
-                  <div id="licCatWords" style="font-size:11.5px;color:var(--muted);">Chưa bán món nào trong mục này</div>
+              <div style="background:var(--mintl);border:2.2px solid #88CBB3;border-radius:12px;padding:7px 11px;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
+                <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+                  <div id="licCatIcon"></div>
+                  <div style="min-width:0;">
+                    <strong id="licCatHeadline" style="font-size:13px;">Trái cây đã bán được: 0 món</strong>
+                    <div id="licCatWords" style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Chưa bán món nào trong mục này</div>
+                  </div>
                 </div>
-                <button type="button" class="btn btn-mint btn-sm" id="btnLicBackStreet">Ra phố chơi tiếp →</button>
+                <button type="button" class="btn btn-mint btn-sm" style="flex-shrink:0;" id="btnLicBackStreet">Ra phố chơi tiếp →</button>
               </div>
-              <div style="overflow-y:auto;flex:1;" id="licExamsList"></div>
+              <div class="lic-exams-box" id="licExamsList"></div>
             </div>
+          </div>
+        </div>
 
-            <!-- Active 10-question License Exam -->
-            <div id="licExamArena" class="hidden" style="display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;text-align:center;">
-              <div style="font-size:12px;font-weight:800;color:#1F835F;" id="examProgress">Câu 1/10 · Đúng 0</div>
-              <div style="margin:6px 0;" id="examIcon"></div>
-              <div class="zh" style="font-size:26px;font-weight:900;" id="examPrompt">苹果</div>
-              <div style="font-size:13px;color:var(--muted);margin-bottom:8px;" id="examSub">Chọn nghĩa tiếng Việt đúng</div>
-              <div class="quiz-grid" id="examChoices"></div>
+        <!-- Active 10-question Sentence Translation Exam Overlay -->
+        <div id="licExamModal" class="lic-exam-backdrop hidden">
+          <div class="panel lic-exam-card">
+            <div class="ribbon lic-exam-ribbon">
+              <span class="brush">翻译考试</span> <span>Thi dịch câu</span>
             </div>
+            <div class="lic-exam-meta">
+              <span id="examProgress">Câu 1/10 · cần đúng 7 câu</span>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="lic-exam-score" id="examScore">Đúng 0</span>
+                <button type="button" class="btn btn-paper btn-sm" id="btnExamQuit" style="padding:2px 8px;font-size:10.5px;">✕ Thoát</button>
+              </div>
+            </div>
+            <div class="lic-exam-bar"><div class="lic-exam-bar-fill" id="examBarFill" style="width:0%;"></div></div>
+            <div class="lic-exam-prompt-box">
+              <button type="button" class="lic-exam-spk" id="btnExamSpeak" title="Nghe phát âm">🔊</button>
+              <div class="lic-exam-prompt-text">
+                <div class="lic-exam-prompt-main" id="examPrompt">我要一杯咖啡。</div>
+                <div class="lic-exam-prompt-sub" id="examSub">Chọn câu tiếng Việt đúng nghĩa</div>
+              </div>
+            </div>
+            <div class="lic-exam-choices" id="examChoices"></div>
           </div>
         </div>
       </section>
@@ -653,7 +677,7 @@
     <span style="font-size:13px;opacity:0.8;">Tiệm Tạp Hoá Phố Tàu hiển thị đẹp nhất ở chế độ nằm ngang.</span>
   </div>
 
-  <script type="module" src="/js/game.js?v=9"></script>
+  <script type="module" src="/js/game.js?v=11"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
