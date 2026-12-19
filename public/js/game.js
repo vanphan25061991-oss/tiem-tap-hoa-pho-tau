@@ -1229,26 +1229,49 @@ function openShop() {
 }
 
 function renderShelves() {
-  const stockedIds = Object.keys(state.inventory).filter((id) => state.inventory[id] > 0 || state.vocab[id]);
-  const coldIds = stockedIds.filter((id) => ITEM_MAP[id]?.cold).slice(0, 6);
-  const dryIds = stockedIds.filter((id) => !ITEM_MAP[id]?.cold);
-  const hotIds = dryIds.slice(0, 4);
-  const newIds = dryIds.slice(4, 8);
+  // Include ALL stocked items (>0) plus recently learned items, NEVER slicing away stocked goods!
+  const allIds = [...new Set([...Object.keys(state.inventory), ...Object.keys(state.vocab)])]
+    .filter((id) => ITEM_MAP[id] && ((state.inventory[id] || 0) > 0 || state.vocab[id]));
 
-  const renderSlot = (id) => {
+  // Sort: stocked items first, then most sold / newest
+  const sortShelf = (a, b) => {
+    const qa = (state.inventory[a] || 0) > 0 ? 1 : 0;
+    const qb = (state.inventory[b] || 0) > 0 ? 1 : 0;
+    if (qa !== qb) return qb - qa;
+    return (state.soldCounts[b] || 0) - (state.soldCounts[a] || 0);
+  };
+
+  const coldIds = allIds.filter((id) => ITEM_MAP[id].cold).sort(sortShelf);
+  const dryIds = allIds.filter((id) => !ITEM_MAP[id].cold);
+
+  // Split dry items cleanly: today's newly imported items go to 新货 · Hàng mới, rest to 热卖 · Bán chạy
+  const todaySet = new Set(state.todayWords || []);
+  let hotIds = dryIds.filter((id) => !todaySet.has(id)).sort(sortShelf);
+  let newIds = dryIds.filter((id) => todaySet.has(id)).sort(sortShelf);
+
+  // Day 1 (when all items are todayWords), balance evenly across Hot and New shelves
+  if (hotIds.length === 0 && newIds.length > 0) {
+    const half = Math.ceil(newIds.length / 2);
+    hotIds = newIds.slice(0, half);
+    newIds = newIds.slice(half);
+  }
+
+  const renderSlot = (id, compact = false) => {
     const item = ITEM_MAP[id];
     const qty = state.inventory[id] || 0;
     return `
-      <button type="button" class="shelf-item ${qty <= 0 ? 'empty' : ''}" data-sid="${id}" title="${item.hz} (${item.py})">
+      <button type="button" class="shelf-item ${qty <= 0 ? 'empty' : ''}" data-sid="${id}" title="${item.hz} (${item.py}) - ${item.vi}">
         <span class="shelf-qty">${qty}</span>
-        <div>${renderItemIcon(id, 30)}</div>
+        <div>${renderItemIcon(id, compact ? 24 : 28)}</div>
         <span class="shelf-label zh">${item.hz}</span>
       </button>`;
   };
 
-  $('shelfHot').innerHTML = hotIds.map(renderSlot).join('') || '<div style="font-size:11px;color:#FFF8EA;padding:12px;">Trống</div>';
-  $('shelfNew').innerHTML = newIds.map(renderSlot).join('') || '<div style="font-size:11px;color:#FFF8EA;padding:12px;">Trống</div>';
-  $('shelfCold').innerHTML = coldIds.map(renderSlot).join('') || '<div style="font-size:11px;color:#6B4A3A;padding:12px;">Trống</div>';
+  const denseCold = coldIds.length > 6;
+  $('shelfCold').classList.toggle('dense', denseCold);
+  $('shelfHot').innerHTML = hotIds.map((id) => renderSlot(id, hotIds.length > 6)).join('') || '<div style="font-size:11px;color:#FFF8EA;padding:12px;">Trống</div>';
+  $('shelfNew').innerHTML = newIds.map((id) => renderSlot(id, newIds.length > 6)).join('') || '<div style="font-size:11px;color:#FFF8EA;padding:12px;">Trống</div>';
+  $('shelfCold').innerHTML = coldIds.map((id) => renderSlot(id, denseCold)).join('') || '<div style="font-size:11px;color:#6B4A3A;padding:12px;">Trống</div>';
 
   document.querySelectorAll('.shelf-item').forEach((btn) => {
     btn.onclick = () => onShelfClick(btn.dataset.sid);
