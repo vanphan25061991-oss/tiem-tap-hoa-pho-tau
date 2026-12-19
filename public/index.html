@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800;900&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=6" />
+  <link rel="stylesheet" href="/css/style.css?v=7" />
 </head>
 <body>
   <canvas id="snowCanvas"></canvas>
@@ -291,9 +291,12 @@
             <div class="ribbon"><span class="brush">收银台</span> <span>Đọc giá</span></div>
             <div class="checkout-top">
               <div class="price-lcd" id="checkoutPrice">¥16</div>
-              <div>
-                <strong style="font-size:15px;">Khách hỏi <span class="zh">多少钱？</span></strong>
-                <div style="font-size:12px;color:var(--muted);margin-top:2px;">Chọn nhanh cách đọc tiếng Trung đúng để nhận tiền tip!</div>
+              <div style="flex:1;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                  <strong style="font-size:15px;">Khách hỏi <span class="zh">多少钱？</span></strong>
+                  <button type="button" class="speak-btn" id="btnCheckoutSpeak" title="Nghe lại câu hỏi giá">🔊</button>
+                </div>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px;">Chọn nhanh cách đọc tiếng Trung đúng để nghe đọc giá &amp; nhận tip!</div>
               </div>
             </div>
             <div class="timer-bar"><div class="timer-fill" id="checkoutTimerFill" style="width:100%;"></div></div>
@@ -643,7 +646,7 @@
     <span style="font-size:13px;opacity:0.8;">Tiệm Tạp Hoá Phố Tàu hiển thị đẹp nhất ở chế độ nằm ngang.</span>
   </div>
 
-  <script type="module" src="/js/game.js?v=6"></script>
+  <script type="module" src="/js/game.js?v=7"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
