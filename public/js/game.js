@@ -1288,11 +1288,11 @@ function showMarketReceipt() {
   };
 }
 
-// ---------- Screen 5: Shop Interior (3 Patrolling Customers + Buy Icon + Click-to-Speak) ----------
+// ---------- Screen 5: Shop Interior (3 Patrolling Customers on Right-Center + Left Order Card) ----------
 const SHOP_SLOT_ZONES = [
-  { minX: 64, maxX: 156, stopX: 82 },
-  { minX: 164, maxX: 256, stopX: 184 },
-  { minX: 528, maxX: 604, stopX: 576 },
+  { minX: 332, maxX: 404, stopX: 356 },
+  { minX: 424, maxX: 498, stopX: 466 },
+  { minX: 520, maxX: 598, stopX: 574 },
 ];
 
 function openShop() {
@@ -1607,15 +1607,44 @@ function checkIfShopComplete() {
 function triggerThiefEvent(refillSlotIdx = 0) {
   shopSession.thiefSpawned = true;
   $('orderCard').classList.add('hidden');
-  $('orderHintBar').classList.add('hidden');
-  $('thiefSvg').innerHTML = renderCustomer(null, { size: 56, thief: true });
+  $('thiefSvg').innerHTML = renderCustomer(null, { size: 46, thief: true });
   $('thiefAlert').classList.remove('hidden');
+  $('thiefTimerFill').style.width = '100%';
+  sound.prefetch('站住！');
   sound.play('thief');
 
+  // Spawn real Thief actor sneaking on the shop floor!
+  const thiefActor = document.createElement('div');
+  thiefActor.className = 'cust-actor walking';
+  thiefActor.style.left = '-48px';
+  thiefActor.style.zIndex = '20';
+  thiefActor.innerHTML = `
+    <div class="cust-nameplate zh" style="background:#D83232;color:#FFF;">🚨 小偷</div>
+    <div class="cust-sprite">${renderCustomer(null, { size: 68, thief: true })}</div>`;
+  $('shopCustomers').appendChild(thiefActor);
+  thiefActor.style.transitionDuration = '950ms';
+  void thiefActor.offsetWidth;
+  thiefActor.style.left = `${SHOP_SLOT_ZONES[refillSlotIdx].stopX}px`;
+
+  const fleeThief = () => {
+    thiefActor.classList.add('leaving', 'walking');
+    thiefActor.style.transitionDuration = '650ms';
+    thiefActor.style.left = '-64px';
+    setTimeout(() => thiefActor.remove(), 700);
+  };
+
+  const totalMs = 5500;
+  const start = performance.now();
+  clearInterval(shopSession.thiefBarTimer);
+  shopSession.thiefBarTimer = setInterval(() => {
+    const pct = Math.max(0, 100 - ((performance.now() - start) / totalMs) * 100);
+    $('thiefTimerFill').style.width = `${pct}%`;
+  }, 60);
+
   const resumeShop = () => {
-    spawnCustomerIntoSlot(refillSlotIdx);
-    const nextReady = shopSession.slots.findIndex((o) => o && o.arrived);
-    if (nextReady !== -1) selectCustomerSlot(nextReady, true);
+    clearInterval(shopSession.thiefBarTimer);
+    fleeThief();
+    setTimeout(() => spawnCustomerIntoSlot(refillSlotIdx), 550);
   };
 
   clearTimeout(thiefTimeout);
@@ -1626,18 +1655,18 @@ function triggerThiefEvent(refillSlotIdx = 0) {
     updateHud();
     showToast('Ôi không! Kẻ trộm chạy thoát mất ¥15! (Lên GĐ2 thuê Anh Hổ bảo vệ nhé)');
     resumeShop();
-  }, 5500);
+  }, totalMs);
 
   $('btnCatchThief').onclick = () => {
     clearTimeout(thiefTimeout);
     $('thiefAlert').classList.add('hidden');
-    sound.speak('站住！');
     sound.play('correct');
+    setTimeout(() => sound.speak('站住！'), 100);
     shopSession.repGain += 15;
     state.rep += 15;
     updateHud();
     showToast('站住！Bắt gọn kẻ trộm! +15 Uy tín!');
-    setTimeout(resumeShop, 500);
+    resumeShop();
   };
 }
 
@@ -1792,6 +1821,7 @@ function finishShopDay() {
   if (!shopSession) return;
   shopSession.closed = true;
   if (shopSession.browseInterval) clearInterval(shopSession.browseInterval);
+  if (shopSession.thiefBarTimer) clearInterval(shopSession.thiefBarTimer);
   (shopSession.timers || []).forEach((t) => clearTimeout(t));
   clearInterval(checkoutTimer);
   clearTimeout(thiefTimeout);
