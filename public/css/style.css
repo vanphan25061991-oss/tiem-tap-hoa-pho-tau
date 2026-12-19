@@ -365,7 +365,12 @@ html, body {
 
 @keyframes walkb {
   0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-4px); }
+  50% { transform: translateY(-5px); }
+}
+
+@keyframes idleBob {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-2px) scaleY(1.025); }
 }
 
 @keyframes shake {
@@ -784,6 +789,25 @@ html, body {
   bottom: 104px;
   z-index: 12;
   cursor: pointer;
+}
+
+.street-cat svg,
+.counter-keeper .char-svg {
+  animation: idleBob 2.2s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+.street-npc {
+  position: absolute;
+  bottom: 72px;
+  transform: translateX(-50%);
+  z-index: 11;
+  pointer-events: none;
+  transition: left 5.5s linear;
+}
+
+.street-npc .char-svg {
+  animation: walkb 0.34s infinite;
 }
 
 .street-guide {
@@ -1519,6 +1543,11 @@ html, body {
 
 .cust-actor.walking .char-svg {
   animation: walkb 0.24s infinite;
+}
+
+.cust-actor:not(.walking) .char-svg {
+  animation: idleBob 1.8s ease-in-out infinite;
+  transform-origin: bottom center;
 }
 
 .cust-actor.active {
