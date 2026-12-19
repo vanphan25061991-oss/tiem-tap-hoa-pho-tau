@@ -1,0 +1,29 @@
+{
+  "name": "Tiệm Tạp Hoá Phố Tàu · 唐人街小卖部",
+  "short_name": "Phố Tàu",
+  "description": "Game 2D học 160 từ vựng tiếng Trung HSK 1–4 kết hợp mở tiệm tạp hoá Phố Tàu.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#2B1D16",
+  "theme_color": "#D83232",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

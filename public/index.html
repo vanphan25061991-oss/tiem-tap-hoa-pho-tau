@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#D83232" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Phố Tàu" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <title>Tiệm Tạp Hoá Phố Tàu · 唐人街小卖部</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800;900&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <canvas id="snowCanvas"></canvas>
+
+  <div id="wrap">
+    <div id="stage">
+      <!-- Global Top HUD (visible on Street, Market, Shop) -->
+      <div id="hud" class="hidden">
+        <div class="hud-group">
+          <div class="hud-pill" title="Tiền hiện có">
+            <span class="hud-badge gold zh">元</span>
+            <span id="hudMoney">¥0</span>
+          </div>
+          <div class="hud-pill no-icon zh" id="hudDay">第1天</div>
+          <button type="button" class="hud-pill clickable" id="btnOpenVocab" title="Mở Sổ từ vựng">
+            <span class="hud-badge mint zh">学</span>
+            <span id="hudWords">0 từ</span>
+          </button>
+          <div class="hud-pill no-icon" id="hudStars">★ 3.0</div>
+        </div>
+        <div class="hud-group" style="margin-right: 92px;">
+          <div class="hud-pill no-icon hidden" id="hudShopClock">9:00 · Đã bán 0/10</div>
+          <button type="button" class="hud-pill no-icon clickable hidden" id="btnShopSpeed">×1</button>
+          <button type="button" class="hud-pill clickable" id="btnCloudStatus" title="Lưu tiệm lên mây bằng Email">
+            <span class="hud-badge cloud">☁</span>
+            <span id="hudCloudLabel">Lưu tiệm</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Global Mute & Settings Buttons -->
+      <button type="button" id="muteBtn" title="Bật / Tắt âm thanh nhanh" aria-label="Bật tắt âm thanh">🔊</button>
+      <button type="button" id="gearBtn" title="Cài đặt & Âm thanh" aria-label="Cài đặt">⚙</button>
+
+      <!-- ================= SCREEN 1: WELCOME / ONBOARD ================= -->
+      <section id="scrOnboard" class="screen active">
+        <div class="onboard-bg" id="onboardBg"></div>
+
+        <div class="onboard-title-wrap">
+          <div class="onboard-zh-title brush">唐人街小卖部</div>
+          <div class="onboard-subpill">Học từ vựng tiếng Trung miễn phí · Phiên bản Full-Stack</div>
+        </div>
+
+        <div class="panel onboard-card">
+          <div class="onboard-art" id="onboardArt"></div>
+          <div class="onboard-copy">
+            <div class="tag">GAME HỌC TIẾNG TRUNG TƯƠNG TÁC</div>
+            <h1>Mở tiệm tạp hoá ở phố Tàu</h1>
+            <p>Mỗi món hàng là một từ tiếng Trung. Đi chợ sỉ buổi sáng, bán hàng và đọc giá buổi chiều!</p>
+            <p class="accent-note">Chưa biết tiếng Trung? Không sao, chơi là nhớ ngay!</p>
+            <div class="onboard-actions">
+              <button type="button" class="link-btn" id="btnRestoreFromHome">Đã có tiệm? Chơi tiếp</button>
+              <button type="button" class="btn btn-mint btn-pulse" id="btnStartNew">Chơi ngay ▶</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= SCREEN 2: CHARACTER CREATOR ================= -->
+      <section id="scrCreator" class="screen">
+        <div class="creator-grid">
+          <div class="panel creator-preview">
+            <div class="preview-title brush">我的样子</div>
+            <div class="preview-stage">
+              <div class="preview-rug"></div>
+              <div class="preview-char" id="creatorAvatarPreview"></div>
+              <div class="preview-cat" id="creatorCatPreview"></div>
+            </div>
+            <div class="preview-caption" id="creatorCaption">Búi trâm · Sườn xám</div>
+            <div class="gender-row">
+              <button type="button" class="gender-btn active" data-gender="female"><span style="color:#D84C7F">女</span> Nữ</button>
+              <button type="button" class="gender-btn" data-gender="male"><span style="color:#2D6CC0">男</span> Nam</button>
+            </div>
+          </div>
+
+          <div class="panel creator-controls">
+            <div class="ribbon"><span class="brush">创建角色</span> <span>Tạo nhân vật</span></div>
+            <div class="creator-tabs">
+              <button type="button" class="tab-btn active" data-ctab="face">外貌 Ngoại hình</button>
+              <button type="button" class="tab-btn" data-ctab="outfit">服饰 Trang phục</button>
+              <button type="button" class="tab-btn" data-ctab="acc">配饰 Phụ kiện</button>
+            </div>
+            <div class="creator-body" id="creatorBody"></div>
+            <div class="creator-footer">
+              <button type="button" class="btn btn-paper" id="btnRandChar">🎲 Ngẫu nhiên</button>
+              <button type="button" class="btn btn-mint" id="btnFinishChar">Xong · ra phố ▶</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= SCREEN 3: CHINATOWN STREET ================= -->
+      <section id="scrStreet" class="screen">
+        <div class="street-viewport">
+          <div class="street-world" id="streetWorld">
+            <div class="street-road"></div>
+            <div id="streetBuildings"></div>
+            <div class="street-cat" id="streetCat" title="Chạm vào Nguyên Bảo"></div>
+            <div class="street-player" id="streetPlayer"></div>
+          </div>
+        </div>
+
+        <!-- Floating Contextual Guide Pill -->
+        <div class="street-guide hidden" id="streetGuide">
+          <div class="guide-arrow" id="guideArrow">→</div>
+          <div class="guide-bubble">
+            <strong id="guideTitle">Chợ sỉ 批发市场</strong>
+            <span id="guideSub">nhập hàng buổi sáng · chạm để đi</span>
+          </div>
+        </div>
+
+        <!-- Quick Street Walk Buttons -->
+        <div class="street-nav-btns">
+          <button type="button" class="btn btn-paper btn-sm" id="btnWalkLeft">◀ Đi trái</button>
+          <button type="button" class="btn btn-paper btn-sm" id="btnWalkRight">Đi phải ▶</button>
+          <button type="button" class="btn btn-paper btn-sm" id="btnOpenBoard">🏆 Bảng xếp hạng</button>
+        </div>
+
+        <!-- Bottom-Right Progression Widget -->
+        <div class="stage-widget" id="stageWidget" title="Xem điều kiện nâng cấp tiệm">
+          <div class="stage-top">
+            <span id="stageName">小卖部 · Lv.1</span>
+            <span id="stageCode">GĐ1</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="stageFill" style="width:0%"></div>
+          </div>
+          <div class="stage-sub" id="stageSub">Uy tín 0/700 · lên 便利店</div>
+        </div>
+      </section>
+
+      <!-- ================= SCREEN 4: WHOLESALE MARKET ================= -->
+      <section id="scrMarket" class="screen">
+        <div class="market-layout" id="marketWorkArea">
+          <div class="market-left">
+            <div class="panel checklist-card">
+              <div class="checklist-head">
+                <span class="brush">今日进货单</span>
+                <strong id="marketProg">0/8</strong>
+              </div>
+              <div id="marketChecklist"></div>
+            </div>
+            <div class="vendor-stall">
+              <div class="stall-awning"></div>
+              <div id="vendorSvg"></div>
+              <div class="vendor-quote" id="vendorQuote">胖老板: Học xong là nhập giá gốc!</div>
+            </div>
+          </div>
+
+          <div class="panel market-card" id="marketCard">
+            <div class="ribbon" id="marketRibbon"><span class="brush">进货</span> <span>Nhập hàng · món 1/8</span></div>
+            <div id="marketCardBody" style="width:100%;"></div>
+          </div>
+        </div>
+
+        <!-- Shopping Picker Modal (Day 2+) -->
+        <div class="panel picker-modal hidden" id="marketPicker">
+          <div class="ribbon"><span class="brush">购物单</span> <span>Chọn món đi chợ hôm nay (tối đa 8 món)</span></div>
+          <div class="cat-pills" id="pickerCats"></div>
+          <div class="picker-grid" id="pickerGrid"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;border-top:2px dashed #E8CFA5;">
+            <span id="pickerCount" style="font-size:13px;font-weight:800;">Đã chọn: 0/8</span>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-paper btn-sm" id="btnMarketBackStreet">← Quay lại phố</button>
+              <button type="button" class="btn btn-paper btn-sm" id="btnPickerSuggest">✨ Gợi ý giúp tôi</button>
+              <button type="button" class="btn btn-mint btn-sm" id="btnPickerGo">Đi chợ →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Receipt Panel -->
+        <div class="panel receipt-panel hidden" id="marketReceipt">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px dashed #E8CFA5;padding-bottom:8px;margin-bottom:8px;">
+              <span class="brush" style="color:var(--red);font-size:24px;">胖老板批发</span>
+              <span style="font-size:12px;font-weight:800;color:var(--muted);" id="receiptDayLabel">PHIẾU NHẬP HÀNG · 第1天</span>
+            </div>
+            <div class="receipt-list" id="receiptList"></div>
+          </div>
+          <div class="receipt-right">
+            <div>
+              <div style="font-size:11.5px;font-weight:800;color:var(--muted);">TỪ MỚI HÔM NAY</div>
+              <div style="font-size:40px;font-weight:900;color:#1F835F;line-height:1.1;" id="receiptNewWords">8</div>
+              <p style="font-size:12px;color:var(--muted);margin:6px 0;">Các từ này sẽ xuất hiện ngay khi khách vào tiệm hỏi mua.</p>
+            </div>
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:baseline;border-top:2px dashed #E8CFA5;padding-top:10px;margin-bottom:10px;">
+                <span style="font-weight:800;">合计 Tổng</span>
+                <strong style="font-size:24px;color:var(--orange);" id="receiptTotal">¥0</strong>
+              </div>
+              <button type="button" class="btn btn-mint" style="width:100%;" id="btnTakeHome">Mang hàng về tiệm ▶</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= SCREEN 5: SHOP INTERIOR ================= -->
+      <section id="scrShop" class="screen">
+        <button type="button" class="btn btn-paper btn-sm shop-close-btn" id="btnCloseShopEarly">
+          <span style="color:var(--red)" class="zh">打烊</span> Đóng cửa
+        </button>
+
+        <div class="shop-room">
+          <div class="fu-diamond"><span class="zh">福</span></div>
+
+          <!-- Hot Shelf -->
+          <div class="shelf-unit shelf-hot">
+            <div class="shelf-sign red">热卖 · Bán chạy</div>
+            <div class="shelf-slots" id="shelfHot"></div>
+          </div>
+
+          <!-- New Shelf -->
+          <div class="shelf-unit shelf-new">
+            <div class="shelf-sign mint">新货 · Hàng mới</div>
+            <div class="shelf-slots" id="shelfNew"></div>
+          </div>
+
+          <!-- Cold Fridge -->
+          <div class="shelf-unit shelf-fridge">
+            <div class="shelf-sign blue">冷饮 · đồ lạnh</div>
+            <div class="shelf-slots" id="shelfCold"></div>
+          </div>
+
+          <!-- Checkout Counter -->
+          <div class="shop-counter">
+            <div class="counter-keeper" id="shopKeeper"></div>
+            <div class="counter-register">
+              <div class="reg-screen" id="regScreen">¥ ----</div>
+            </div>
+            <div class="counter-desk">
+              <div class="counter-sign" id="shopCounterName">Tiệm của bạn</div>
+            </div>
+          </div>
+
+          <!-- Customers Standing Area -->
+          <div class="shop-customers" id="shopCustomers"></div>
+
+          <!-- Thief Alert -->
+          <div class="thief-alert hidden" id="thiefAlert">
+            <div id="thiefSvg"></div>
+            <div>
+              <strong style="color:var(--red);font-size:14px;">Có kẻ trộm đồ! 小偷!</strong>
+              <div style="font-size:11.5px;color:var(--muted);">Hét lớn để giữ hàng trước khi hắn chạy mất!</div>
+            </div>
+            <button type="button" class="btn btn-red btn-sm" id="btnCatchThief">站住！Bắt lại!</button>
+          </div>
+
+          <!-- Active Customer Order Card -->
+          <div class="panel cust-order-card hidden" id="orderCard">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <strong id="orderCustName" style="color:#1F835F;font-size:12px;">老陈</strong>
+              <button type="button" class="speak-btn" id="btnSpeakOrder" title="Nghe lại câu gọi món">🔊</button>
+            </div>
+            <div class="order-hz zh" id="orderHz">我要一个西瓜。</div>
+            <div class="order-py" id="orderPy">Wǒ yào yí gè xīguā.</div>
+            <div class="order-vi hidden" id="orderVi">Tôi muốn 1 dưa hấu.</div>
+            <div style="display:flex;gap:8px;margin-top:9px;">
+              <button type="button" class="btn btn-sm" style="background:#FCE19C;flex:1;" id="btnOutOfStock">没有了 · Hết hàng</button>
+              <button type="button" class="btn btn-paper btn-sm" id="btnShowHint">Xem nghĩa</button>
+            </div>
+          </div>
+          <div class="order-hint-bar hidden" id="orderHintBar">Chạm vào món khách gọi trên kệ hoặc tủ lạnh</div>
+        </div>
+
+        <!-- Checkout Number-Reading Mini-Game -->
+        <div class="checkout-overlay hidden" id="checkoutOverlay">
+          <div class="panel checkout-card">
+            <div class="ribbon"><span class="brush">收银台</span> <span>Đọc giá</span></div>
+            <div class="checkout-top">
+              <div class="price-lcd" id="checkoutPrice">¥16</div>
+              <div>
+                <strong style="font-size:15px;">Khách hỏi <span class="zh">多少钱？</span></strong>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px;">Chọn nhanh cách đọc tiếng Trung đúng để nhận tiền tip!</div>
+              </div>
+            </div>
+            <div class="timer-bar"><div class="timer-fill" id="checkoutTimerFill" style="width:100%;"></div></div>
+            <div class="quiz-grid" id="checkoutChoices" style="max-width:none;margin-top:4px;"></div>
+            <div class="cheat-sheet">
+              <strong>一</strong>1 · <strong>二</strong>2 · <strong>三</strong>3 · <strong>四</strong>4 · <strong>五</strong>5 · <strong>六</strong>6 · <strong>七</strong>7 · <strong>八</strong>8 · <strong>九</strong>9 · <strong>十</strong>10<br/>
+              Ví dụ: 十三 = 10 + 3 = 13 · 三十 = 3 × 10 = 30 · 块 kuài = đồng
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= SCREEN 6: END-OF-DAY LEDGER ================= -->
+      <section id="scrLedger" class="screen">
+        <div class="panel ledger-book">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;">
+              <span class="brush" style="color:var(--red);font-size:28px;">今日账本</span>
+              <span style="font-size:12.5px;font-weight:800;color:var(--muted);" id="ledgerDayLabel">Sổ cuối ngày · 第1天</span>
+            </div>
+            <div class="ledger-row"><span>营业额 Doanh thu</span><span style="color:#1F835F;" id="lgRev">+¥0</span></div>
+            <div class="ledger-row"><span>小费 Tip đọc giá</span><span style="color:#1F835F;" id="lgTip">+¥0</span></div>
+            <div class="ledger-row"><span>成本 Giá vốn hàng đã bán</span><span style="color:var(--red);" id="lgCost">-¥0</span></div>
+            <div class="ledger-row"><span>损失 Khách bỏ đi</span><span style="color:var(--red);" id="lgLost">0 khách</span></div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:8px;">Hàng còn trên kệ được giữ nguyên sang ngày mai.</div>
+            <div class="ledger-total">
+              <span>利润 Lãi hôm nay</span>
+              <span style="color:#1F835F;font-size:24px;" id="lgProfit">+¥0</span>
+            </div>
+          </div>
+
+          <div class="ledger-right">
+            <div class="stat-tiles">
+              <div class="stat-tile">
+                <small>UY TÍN</small>
+                <strong style="color:#C47A00;" id="lgRepGain">+0</strong>
+                <div style="font-size:11px;color:var(--muted);" id="lgRepTotal">Tổng 0/700</div>
+              </div>
+              <div class="stat-tile">
+                <small>KHÁCH</small>
+                <strong id="lgCusts">0/10</strong>
+              </div>
+            </div>
+
+            <div style="background:var(--mintl);border-radius:12px;padding:10px 12px;">
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:800;margin-bottom:6px;">
+                <span>Từ đã gặp</span>
+                <span style="color:#1F835F;" id="lgWordsRatio">0/80 từ</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" id="lgWordsFill" style="width:0%"></div></div>
+              <div style="font-size:11px;color:var(--muted);margin-top:6px;" id="lgSrsLine">Gặp 0 · Nhận ra 0 · Thuộc 0</div>
+            </div>
+
+            <div>
+              <button type="button" class="btn btn-mint" style="width:100%;" id="btnLedgerNext">Cào thẻ quà cuối ngày ▶</button>
+              <div style="font-size:10.5px;color:var(--muted);text-align:center;margin-top:6px;" id="lgStageNote">Đủ 700 uy tín + ¥180 là nâng cấp lên 便利店!</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= SCREEN 7: SCRATCH CARD GIFT ================= -->
+      <section id="scrGift" class="screen">
+        <div class="panel gift-panel">
+          <div class="ribbon"><span class="brush">刮刮乐</span> <span>Cào trúng quà</span></div>
+          <h2 style="text-align:center;margin:4px 0 2px;font-size:19px;">Nguyên Bảo tặng thẻ cào may mắn cuối ngày!</h2>
+
+          <div class="gift-grid">
+            <div>
+              <div class="scratch-wrap" id="scratchWrap">
+                <div style="font-size:26px;">🧧</div>
+                <strong id="giftPrizeTitle" style="font-size:14px;color:var(--red);">Lì xì +¥50</strong>
+                <span id="giftPrizeDesc" style="font-size:11.5px;color:var(--muted);margin-top:4px;">Tiền vốn nhập hàng sáng mai!</span>
+                <canvas id="scratchCanvas" width="210" height="150"></canvas>
+              </div>
+              <div style="font-size:11px;color:var(--muted);text-align:center;margin-top:5px;" id="scratchHint">Dùng chuột hoặc tay cào lớp giấy đỏ nhé!</div>
+            </div>
+
+            <div class="gift-words-box">
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:800;">
+                <span>Từ bạn học hôm nay</span>
+                <span style="color:#1F835F;" id="giftWordCount">0 từ</span>
+              </div>
+              <div class="gift-word-chips" id="giftWordChips"></div>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+            <button type="button" class="btn btn-orange" id="btnScratchQuick">✨ Cào nhanh &amp; nhận quà</button>
+            <button type="button" class="btn btn-mint" id="btnNextMorning">Sang sáng hôm sau →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= SCREEN 8: BUSINESS LICENSES ================= -->
+      <section id="scrLicence" class="screen">
+        <div class="panel lic-panel">
+          <div class="ribbon"><span class="brush">营业执照</span> <span>Giấy phép kinh doanh · Văn phòng Phố Tàu</span></div>
+          <button type="button" class="modal-close-x" id="btnCloseLic">✕</button>
+
+          <div class="lic-cats" id="licCatList"></div>
+
+          <div style="display:flex;flex-direction:column;min-height:0;overflow:hidden;">
+            <div id="licOverview" style="display:flex;flex-direction:column;flex:1;overflow:hidden;">
+              <div style="background:var(--mintl);border-radius:12px;padding:8px 12px;display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <div>
+                  <strong id="licCatHeadline" style="font-size:13.5px;">Trái cây đã bán được: 0/10 món</strong>
+                  <div id="licCatWords" style="font-size:11.5px;color:var(--muted);">Chưa bán món nào trong mục này</div>
+                </div>
+                <button type="button" class="btn btn-mint btn-sm" id="btnLicBackStreet">Ra phố chơi tiếp →</button>
+              </div>
+              <div style="overflow-y:auto;flex:1;" id="licExamsList"></div>
+            </div>
+
+            <!-- Active 10-question License Exam -->
+            <div id="licExamArena" class="hidden" style="display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;text-align:center;">
+              <div style="font-size:12px;font-weight:800;color:#1F835F;" id="examProgress">Câu 1/10 · Đúng 0</div>
+              <div style="margin:6px 0;" id="examIcon"></div>
+              <div class="zh" style="font-size:26px;font-weight:900;" id="examPrompt">苹果</div>
+              <div style="font-size:13px;color:var(--muted);margin-bottom:8px;" id="examSub">Chọn nghĩa tiếng Việt đúng</div>
+              <div class="quiz-grid" id="examChoices"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= OVERLAY: MÈO THẦN TÀI ONBOARDING ================= -->
+      <div id="catTalk" class="hidden">
+        <div class="panel cat-box">
+          <div id="catDialogSvg"></div>
+          <div>
+            <div class="cat-name">Nguyên Bảo · Mèo Thần Tài</div>
+            <p class="cat-msg" id="catMsg"></p>
+            <div id="catActions"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= MODAL: SỔ TỪ VỰNG (生词本) ================= -->
+      <div id="modVocab" class="modal-backdrop hidden">
+        <div class="panel modal-card wide">
+          <div class="ribbon"><span class="brush">生词本</span> <span>Sổ từ vựng</span></div>
+          <button type="button" class="modal-close-x" data-close="modVocab">✕</button>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;">
+            <div id="vocabStats">0 từ đã gặp</div>
+            <span style="color:var(--muted);">Bấm vào thẻ từ để nghe phát âm 🔊</span>
+          </div>
+          <div class="vocab-layout">
+            <div class="lic-cats" id="vocabCats"></div>
+            <div class="vocab-grid" id="vocabGrid"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted);">
+            <span>Gặp → Nhận ra → Thuộc: ôn ở Chợ sỉ xả hàng &amp; bán cho khách để tăng cấp nhớ.</span>
+            <button type="button" class="btn btn-mint btn-sm" data-close="modVocab">Đóng</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= MODAL: CLOUD SAVE & EMAIL OTP RESTORE ================= -->
+      <div id="modAuth" class="modal-backdrop hidden">
+        <div class="panel modal-card" style="width:480px;">
+          <div class="ribbon"><span class="brush" id="authRibbonZh">存档</span> <span id="authRibbonVi">Lưu tiệm lên mây</span></div>
+          <button type="button" class="modal-close-x" data-close="modAuth">✕</button>
+          <p id="authDesc" style="font-size:13px;color:var(--muted);margin:4px 0 10px;">
+            Nhập email để lưu tiến trình vào cơ sở dữ liệu SQLite. Bạn có thể mở lại tiệm trên mọi trình duyệt và nhận thưởng lì xì <strong>+¥50</strong>!
+          </p>
+
+          <div id="authStepEmail">
+            <div style="display:flex;gap:8px;">
+              <input type="email" id="authEmailInput" class="cat-input" style="max-width:none;flex:1;margin:0;" placeholder="email-cua-ban@example.com" />
+              <button type="button" class="btn btn-mint" id="btnSendOtp">Gửi mã</button>
+            </div>
+          </div>
+
+          <div id="authStepCode" class="hidden" style="margin-top:10px;">
+            <div id="authDevHint" class="otp-box hidden"></div>
+            <div style="display:flex;gap:8px;margin-top:10px;">
+              <input type="text" id="authCodeInput" maxlength="6" class="cat-input" style="max-width:none;flex:1;margin:0;letter-spacing:4px;text-align:center;" placeholder="Nhập 6 số OTP" />
+              <button type="button" class="btn btn-orange" id="btnVerifyOtp">Xác nhận</button>
+            </div>
+          </div>
+
+          <div id="authLoggedInfo" class="hidden" style="background:var(--mintl);border-radius:12px;padding:12px;margin-top:8px;">
+            <div style="font-size:13px;font-weight:800;color:#1F835F;">☁ Đã kết nối tài khoản: <span id="authUserEmail"></span></div>
+            <div style="font-size:12px;color:var(--muted);margin:4px 0 10px;" id="authSyncMeta">Tiến trình tự động đồng bộ mỗi khi hoàn thành hoạt động.</div>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-mint btn-sm" id="btnSyncNow">Đồng bộ ngay</button>
+              <button type="button" class="btn btn-paper btn-sm" id="btnLogout">Đăng xuất</button>
+            </div>
+          </div>
+
+          <div id="authError" style="color:var(--red);font-size:12px;font-weight:700;margin-top:8px;"></div>
+        </div>
+      </div>
+
+      <!-- ================= MODAL: SETTINGS ================= -->
+      <div id="modSettings" class="modal-backdrop hidden">
+        <div class="panel modal-card" style="width:460px;">
+          <div class="ribbon"><span class="brush">设置</span> <span>Cài đặt</span></div>
+          <button type="button" class="modal-close-x" data-close="modSettings">✕</button>
+          <div class="setting-row">
+            <span>Nhạc nền Phố Tàu</span>
+            <input type="range" id="rngBgm" min="0" max="100" value="45" />
+          </div>
+          <div class="setting-row">
+            <span>Hiệu ứng âm thanh</span>
+            <input type="range" id="rngSfx" min="0" max="100" value="75" />
+          </div>
+          <div class="setting-row">
+            <span>Giọng đọc tiếng Trung</span>
+            <input type="range" id="rngTts" min="0" max="100" value="100" />
+          </div>
+          <div class="setting-row">
+            <span>Tốc độ giọng đọc</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-paper btn-sm" data-rate="0.8">×0.8</button>
+              <button type="button" class="btn btn-mint btn-sm" data-rate="0.95">×1</button>
+              <button type="button" class="btn btn-paper btn-sm" data-rate="1.15">×1.2</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;">
+            <button type="button" class="btn btn-mint btn-sm" id="btnTestSound">🔊 Thử âm thanh</button>
+            <button type="button" class="btn btn-paper btn-sm" id="btnOpenTut">📖 Hướng dẫn</button>
+            <button type="button" class="btn btn-paper btn-sm" id="btnSettingsVocab">📚 Sổ từ</button>
+            <button type="button" class="btn btn-paper btn-sm" id="btnSettingsCloud">☁ Tài khoản</button>
+            <button type="button" class="btn btn-red btn-sm" id="btnResetGame">Xoá dữ liệu, chơi lại</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= MODAL: TUTORIAL (3 STEPS) ================= -->
+      <div id="modTutorial" class="modal-backdrop hidden">
+        <div class="panel modal-card" style="width:490px;text-align:center;">
+          <div class="ribbon"><span class="brush">指南</span> <span id="tutStepTitle">Bước 1/3 · Sáng ra chợ sỉ</span></div>
+          <button type="button" class="modal-close-x" data-close="modTutorial">✕</button>
+          <div id="tutVisual" style="margin:10px 0;"></div>
+          <p id="tutDesc" style="font-size:13.5px;line-height:1.5;color:var(--muted);margin:6px 0 14px;"></p>
+          <div style="display:flex;justify-content:space-between;">
+            <button type="button" class="btn btn-paper btn-sm" data-close="modTutorial">Bỏ qua</button>
+            <button type="button" class="btn btn-mint btn-sm" id="btnTutNext">Tiếp →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= MODAL: QUÁN TRÀ (ANH HỔ) ================= -->
+      <div id="modTea" class="modal-backdrop hidden">
+        <div class="panel modal-card" style="width:480px;">
+          <div class="ribbon"><span class="brush">茶馆</span> <span>Quán trà · Anh Hổ (虎哥)</span></div>
+          <button type="button" class="modal-close-x" data-close="modTea">✕</button>
+          <div id="teaBody" style="font-size:13.5px;line-height:1.55;margin:6px 0 14px;"></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;" id="teaActions"></div>
+        </div>
+      </div>
+
+      <!-- ================= MODAL: LEADERBOARD ================= -->
+      <div id="modBoard" class="modal-backdrop hidden">
+        <div class="panel modal-card" style="width:520px;">
+          <div class="ribbon"><span class="brush">排行榜</span> <span>Bảng xếp hạng Phố Tàu</span></div>
+          <button type="button" class="modal-close-x" data-close="modBoard">✕</button>
+          <div id="boardList" style="overflow-y:auto;flex:1;margin:6px 0 10px;"></div>
+          <div style="text-align:right;">
+            <button type="button" class="btn btn-mint btn-sm" data-close="modBoard">Đóng</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= MODAL: PET SHOP (宠物店 · GĐ2) ================= -->
+      <div id="modPet" class="modal-backdrop hidden">
+        <div class="panel modal-card wide" style="width:650px;">
+          <div class="ribbon"><span class="brush">宠物店</span> <span>Tiệm thú cưng · Giai đoạn 2</span></div>
+          <button type="button" class="modal-close-x" data-close="modPet">✕</button>
+          <div style="display:flex;gap:8px;margin-bottom:8px;">
+            <button type="button" class="btn btn-mint btn-sm" id="tabPetAdopt">🐾 Nhận nuôi &amp; Buff</button>
+            <button type="button" class="btn btn-paper btn-sm" id="tabPetCare">🎾 Chăm thú học từ (Mỗi ngày)</button>
+          </div>
+          <div id="petModalBody" style="flex:1;overflow-y:auto;"></div>
+        </div>
+      </div>
+
+      <!-- ================= MODAL: ROBOT SHOP (机器人店 · GĐ3) ================= -->
+      <div id="modRobot" class="modal-backdrop hidden">
+        <div class="panel modal-card wide" style="width:650px;">
+          <div class="ribbon"><span class="brush">机器人店</span> <span>Tiệm robot · Giai đoạn 3</span></div>
+          <button type="button" class="modal-close-x" data-close="modRobot">✕</button>
+          <div style="display:flex;gap:8px;margin-bottom:8px;">
+            <button type="button" class="btn btn-mint btn-sm" id="tabRobotBuy">🤖 Nâng cấp Robot AI</button>
+            <button type="button" class="btn btn-paper btn-sm" id="tabRobotTrain">🎧 Luyện câu HSK 3–4</button>
+          </div>
+          <div id="robotModalBody" style="flex:1;overflow-y:auto;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <div id="rot">
+    <div style="font-size:48px;">↻</div>
+    <strong style="font-size:18px;">Xoay ngang màn hình để chơi nhé!</strong>
+    <span style="font-size:13px;opacity:0.8;">Tiệm Tạp Hoá Phố Tàu hiển thị đẹp nhất ở chế độ nằm ngang.</span>
+  </div>
+
+  <script type="module" src="/js/game.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
