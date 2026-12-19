@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 Tiệm Tạp Hoá Phố Tàu (唐人街小卖部) — Full-Stack Server
-Zero-dependency Python 3 backend with SQLite persistence, Email OTP auth,
+Supports permanent Cloud PostgreSQL (when DATABASE_URL is set) and built-in SQLite locally,
+Email OTP auth, cross-platform Chinese TTS (macOS Tingting / Linux edge-tts XiaoxiaoNeural),
 and static frontend serving.
 """
 
@@ -20,6 +21,13 @@ from email.message import EmailMessage
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg = None
+    dict_row = None
+
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = BASE_DIR / "public"
 DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR / "data")))
@@ -29,53 +37,95 @@ DB_PATH = DATA_DIR / "game.db"
 PORT = int(os.environ.get("PORT", "8765"))
 HOST = os.environ.get("HOST", "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1")
 
-OTP_TTL_SECONDS = 10 * 60       # 10 minutes
+RAW_DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+if RAW_DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql://" + RAW_DATABASE_URL[len("postgres://"):]
+else:
+    DATABASE_URL = RAW_DATABASE_URL
+
+USE_PG = bool(DATABASE_URL.startswith("postgresql://") and psycopg is not None)
+
+OTP_TTL_SECONDS = 10 * 60         # 10 minutes
 SESSION_TTL_SECONDS = 30 * 86400  # 30 days
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-def get_db():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA foreign_keys=ON;")
-    return conn
+class DB:
+    """Unified thin wrapper supporting both PostgreSQL (cloud permanent) and SQLite (local)."""
+
+    def __init__(self):
+        self.is_pg = USE_PG
+        if self.is_pg:
+            self.conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+        else:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            self.conn = sqlite3.connect(str(DB_PATH))
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA journal_mode=WAL;")
+            self.conn.execute("PRAGMA foreign_keys=ON;")
+
+    def _sql(self, query: str) -> str:
+        return query.replace("?", "%s") if self.is_pg else query
+
+    def execute(self, query: str, params=()):
+        cur = self.conn.cursor()
+        cur.execute(self._sql(query), params)
+        return cur
+
+    def fetchone(self, query: str, params=()):
+        cur = self.execute(query, params)
+        row = cur.fetchone()
+        cur.close()
+        return dict(row) if row is not None else None
+
+    def fetchall(self, query: str, params=()):
+        cur = self.execute(query, params)
+        rows = cur.fetchall()
+        cur.close()
+        return [dict(r) for r in rows]
+
+    def commit(self):
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
 
 
 def init_db():
-    conn = get_db()
-    with conn:
-        conn.executescript(
-            """
+    db = DB()
+    try:
+        pk = "SERIAL PRIMARY KEY" if db.is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        statements = [
+            f"""
             CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {pk},
                 email TEXT UNIQUE NOT NULL,
-                created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
-            );
-
+                created_at BIGINT NOT NULL,
+                updated_at BIGINT NOT NULL
+            )
+            """,
+            f"""
             CREATE TABLE IF NOT EXISTS otp_codes (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {pk},
                 email TEXT NOT NULL,
                 code_hash TEXT NOT NULL,
-                expires_at INTEGER NOT NULL,
+                expires_at BIGINT NOT NULL,
                 used INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_otp_email ON otp_codes(email);
-
+                created_at BIGINT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_otp_email ON otp_codes(email)",
+            """
             CREATE TABLE IF NOT EXISTS sessions (
                 token TEXT PRIMARY KEY,
-                user_id INTEGER NOT NULL,
-                expires_at INTEGER NOT NULL,
-                created_at INTEGER NOT NULL,
-                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-            );
-
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at BIGINT NOT NULL,
+                created_at BIGINT NOT NULL
+            )
+            """,
+            """
             CREATE TABLE IF NOT EXISTS saves (
-                user_id INTEGER PRIMARY KEY,
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
                 save_version INTEGER NOT NULL DEFAULT 1,
                 shop_name TEXT NOT NULL DEFAULT '',
                 day INTEGER NOT NULL DEFAULT 1,
@@ -84,12 +134,16 @@ def init_db():
                 stage INTEGER NOT NULL DEFAULT 1,
                 words_learned INTEGER NOT NULL DEFAULT 0,
                 state_json TEXT NOT NULL,
-                updated_at INTEGER NOT NULL,
-                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-            );
-            """
-        )
-    conn.close()
+                updated_at BIGINT NOT NULL
+            )
+            """,
+        ]
+        for stmt in statements:
+            cur = db.execute(stmt)
+            cur.close()
+        db.commit()
+    finally:
+        db.close()
 
 
 def hash_otp(email: str, code: str) -> str:
@@ -139,11 +193,11 @@ def extract_token(headers) -> str:
     return ""
 
 
-def get_session_user(conn, token: str):
+def get_session_user(db: DB, token: str):
     if not token:
         return None
     now = int(time.time())
-    row = conn.execute(
+    return db.fetchone(
         """
         SELECT u.id, u.email, s.token, s.expires_at
         FROM sessions s
@@ -151,12 +205,11 @@ def get_session_user(conn, token: str):
         WHERE s.token = ? AND s.expires_at > ?
         """,
         (token, now),
-    ).fetchone()
-    return dict(row) if row else None
+    )
 
 
 class GameHandler(http.server.BaseHTTPRequestHandler):
-    server_version = "PhoTauServer/1.0"
+    server_version = "PhoTauServer/2.1"
 
     def log_message(self, fmt, *args):
         print(f"[{time.strftime('%H:%M:%S')}] {self.address_string()} - {fmt % args}")
@@ -185,7 +238,14 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/health":
-            return self.send_json(200, {"ok": True, "time": int(time.time())})
+            return self.send_json(
+                200,
+                {
+                    "ok": True,
+                    "storage": "postgresql" if USE_PG else "sqlite",
+                    "time": int(time.time()),
+                },
+            )
 
         if path == "/api/auth/me":
             return self.handle_me()
@@ -240,14 +300,14 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
             return self.send_json(400, {"error": "Dữ liệu không hợp lệ"})
 
         email = str(body.get("email", "")).strip().lower()
-        mode = str(body.get("mode", "save")).strip()  # 'save' or 'restore'
+        mode = str(body.get("mode", "save")).strip()
         if not EMAIL_RE.match(email):
             return self.send_json(400, {"error": "Vui lòng nhập email hợp lệ"})
 
-        conn = get_db()
+        db = DB()
         try:
             if mode == "restore":
-                existing = conn.execute(
+                existing = db.fetchone(
                     """
                     SELECT u.id, s.shop_name, s.day
                     FROM users u
@@ -255,7 +315,7 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
                     WHERE u.email = ?
                     """,
                     (email,),
-                ).fetchone()
+                )
                 if not existing or existing["shop_name"] is None:
                     return self.send_json(
                         404,
@@ -267,19 +327,19 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
             expires = now + OTP_TTL_SECONDS
             code_hash = hash_otp(email, code)
 
-            with conn:
-                conn.execute("UPDATE otp_codes SET used = 1 WHERE email = ? AND used = 0", (email,))
-                conn.execute(
-                    "INSERT INTO otp_codes (email, code_hash, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)",
-                    (email, code_hash, expires, now),
-                )
+            db.execute("UPDATE otp_codes SET used = 1 WHERE email = ? AND used = 0", (email,)).close()
+            db.execute(
+                "INSERT INTO otp_codes (email, code_hash, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)",
+                (email, code_hash, expires, now),
+            ).close()
+            db.commit()
 
             emailed = send_otp_email(email, code)
             resp = {
                 "ok": True,
                 "email": email,
                 "delivery": "smtp" if emailed else "dev",
-                "message": "Đã gửi mã 6 số tới email của bạn." if emailed else "Chế độ local: mã OTP hiển thị trực tiếp bên dưới.",
+                "message": "Đã gửi mã 6 số tới email của bạn." if emailed else "Mã xác nhận nhanh hiển thị trực tiếp bên dưới.",
             }
             if not emailed:
                 resp["devCode"] = code
@@ -287,7 +347,7 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
         except Exception as exc:
             return self.send_json(500, {"error": f"Không thể gửi mã xác nhận: {exc}"})
         finally:
-            conn.close()
+            db.close()
 
     def handle_verify_otp(self):
         try:
@@ -304,48 +364,54 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
 
         now = int(time.time())
         code_hash = hash_otp(email, code)
-        conn = get_db()
+        db = DB()
         try:
-            otp_row = conn.execute(
+            otp_row = db.fetchone(
                 """
                 SELECT id FROM otp_codes
                 WHERE email = ? AND code_hash = ? AND used = 0 AND expires_at > ?
                 ORDER BY id DESC LIMIT 1
                 """,
                 (email, code_hash, now),
-            ).fetchone()
-
+            )
             if not otp_row:
                 return self.send_json(400, {"error": "Mã OTP không đúng hoặc đã hết hạn"})
 
-            with conn:
-                conn.execute("UPDATE otp_codes SET used = 1 WHERE id = ?", (otp_row["id"],))
-                user_row = conn.execute("SELECT id, email FROM users WHERE email = ?", (email,)).fetchone()
-                if not user_row:
-                    cur = conn.execute(
+            db.execute("UPDATE otp_codes SET used = 1 WHERE id = ?", (otp_row["id"],)).close()
+            user_row = db.fetchone("SELECT id, email FROM users WHERE email = ?", (email,))
+            if not user_row:
+                if db.is_pg:
+                    inserted = db.fetchone(
+                        "INSERT INTO users (email, created_at, updated_at) VALUES (?, ?, ?) RETURNING id",
+                        (email, now, now),
+                    )
+                    user_id = inserted["id"]
+                else:
+                    cur = db.execute(
                         "INSERT INTO users (email, created_at, updated_at) VALUES (?, ?, ?)",
                         (email, now, now),
                     )
                     user_id = cur.lastrowid
-                else:
-                    user_id = user_row["id"]
-                    conn.execute("UPDATE users SET updated_at = ? WHERE id = ?", (now, user_id))
+                    cur.close()
+            else:
+                user_id = user_row["id"]
+                db.execute("UPDATE users SET updated_at = ? WHERE id = ?", (now, user_id)).close()
 
-                token = secrets.token_urlsafe(32)
-                conn.execute(
-                    "INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
-                    (token, user_id, now + SESSION_TTL_SECONDS, now),
-                )
+            token = secrets.token_urlsafe(32)
+            db.execute(
+                "INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+                (token, user_id, now + SESSION_TTL_SECONDS, now),
+            ).close()
 
-                save_row = conn.execute("SELECT state_json, updated_at FROM saves WHERE user_id = ?", (user_id,)).fetchone()
+            save_row = db.fetchone("SELECT state_json, updated_at FROM saves WHERE user_id = ?", (user_id,))
+            saved_state = None
+            if save_row and not body.get("overwrite"):
+                saved_state = json.loads(save_row["state_json"])
+            elif isinstance(initial_state, dict):
+                self._upsert_save(db, user_id, initial_state, now)
+                saved_state = initial_state
 
-                # If caller passed current local state and no cloud save exists yet (or explicitly saving), upsert it
-                saved_state = None
-                if save_row and not body.get("overwrite"):
-                    saved_state = json.loads(save_row["state_json"])
-                elif isinstance(initial_state, dict):
-                    self._upsert_save(conn, user_id, initial_state, now)
-                    saved_state = initial_state
+            db.commit()
 
             cookie = f"pt_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_SECONDS}"
             return self.send_json(
@@ -360,50 +426,50 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
                 extra_headers={"Set-Cookie": cookie},
             )
         finally:
-            conn.close()
+            db.close()
 
     def handle_me(self):
         token = extract_token(self.headers)
-        conn = get_db()
+        db = DB()
         try:
-            user = get_session_user(conn, token)
+            user = get_session_user(db, token)
             if not user:
                 return self.send_json(200, {"authenticated": False, "user": None})
-            save_row = conn.execute(
+            save_row = db.fetchone(
                 "SELECT shop_name, day, money, reputation, stage, words_learned, updated_at FROM saves WHERE user_id = ?",
                 (user["id"],),
-            ).fetchone()
+            )
             return self.send_json(
                 200,
                 {
                     "authenticated": True,
                     "user": {"id": user["id"], "email": user["email"]},
-                    "summary": dict(save_row) if save_row else None,
+                    "summary": save_row,
                 },
             )
         finally:
-            conn.close()
+            db.close()
 
     def handle_logout(self):
         token = extract_token(self.headers)
         if token:
-            conn = get_db()
+            db = DB()
             try:
-                with conn:
-                    conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+                db.execute("DELETE FROM sessions WHERE token = ?", (token,)).close()
+                db.commit()
             finally:
-                conn.close()
+                db.close()
         cookie = "pt_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
         return self.send_json(200, {"ok": True}, extra_headers={"Set-Cookie": cookie})
 
     def handle_get_save(self):
         token = extract_token(self.headers)
-        conn = get_db()
+        db = DB()
         try:
-            user = get_session_user(conn, token)
+            user = get_session_user(db, token)
             if not user:
                 return self.send_json(401, {"error": "Chưa đăng nhập"})
-            row = conn.execute("SELECT state_json, updated_at FROM saves WHERE user_id = ?", (user["id"],)).fetchone()
+            row = db.fetchone("SELECT state_json, updated_at FROM saves WHERE user_id = ?", (user["id"],))
             if not row:
                 return self.send_json(200, {"ok": True, "state": None})
             return self.send_json(
@@ -415,7 +481,7 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
                 },
             )
         finally:
-            conn.close()
+            db.close()
 
     def handle_put_save(self):
         token = extract_token(self.headers)
@@ -428,35 +494,35 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
         if not isinstance(state, dict):
             return self.send_json(400, {"error": "Thiếu dữ liệu state"})
 
-        conn = get_db()
+        db = DB()
         try:
-            user = get_session_user(conn, token)
+            user = get_session_user(db, token)
             if not user:
                 return self.send_json(401, {"error": "Chưa đăng nhập"})
             now = int(time.time())
-            with conn:
-                self._upsert_save(conn, user["id"], state, now)
+            self._upsert_save(db, user["id"], state, now)
+            db.commit()
             return self.send_json(200, {"ok": True, "updatedAt": now})
         finally:
-            conn.close()
+            db.close()
 
     def handle_delete_save(self):
         token = extract_token(self.headers)
-        conn = get_db()
+        db = DB()
         try:
-            user = get_session_user(conn, token)
+            user = get_session_user(db, token)
             if not user:
                 return self.send_json(401, {"error": "Chưa đăng nhập"})
-            with conn:
-                conn.execute("DELETE FROM saves WHERE user_id = ?", (user["id"],))
+            db.execute("DELETE FROM saves WHERE user_id = ?", (user["id"],)).close()
+            db.commit()
             return self.send_json(200, {"ok": True})
         finally:
-            conn.close()
+            db.close()
 
     def handle_leaderboard(self):
-        conn = get_db()
+        db = DB()
         try:
-            rows = conn.execute(
+            rows = db.fetchall(
                 """
                 SELECT shop_name, day, money, reputation, stage, words_learned, updated_at
                 FROM saves
@@ -464,10 +530,10 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
                 ORDER BY reputation DESC, words_learned DESC, money DESC
                 LIMIT 12
                 """
-            ).fetchall()
-            return self.send_json(200, {"ok": True, "entries": [dict(r) for r in rows]})
+            )
+            return self.send_json(200, {"ok": True, "entries": rows})
         finally:
-            conn.close()
+            db.close()
 
     def handle_tts(self, query_str: str):
         qs = parse_qs(query_str)
@@ -512,7 +578,6 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
                 except Exception:
                     return self.send_json(503, {"error": "TTS backend unavailable"})
         else:
-            # Linux cloud (Render / Railway / Docker): Microsoft Neural Chinese voice via edge-tts
             key = hashlib.sha256(f"xiaoxiao:{rate_str}:{text}".encode("utf-8")).hexdigest()[:24]
             audio_path = TTS_CACHE_DIR / f"{key}.mp3"
             mime = "audio/mpeg"
@@ -552,7 +617,7 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _upsert_save(self, conn, user_id: int, state: dict, now: int):
+    def _upsert_save(self, db: DB, user_id: int, state: dict, now: int):
         shop_name = str(state.get("shopName", ""))[:40]
         day = int(state.get("day", 1) or 1)
         money = int(state.get("money", 0) or 0)
@@ -562,7 +627,7 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
         words_learned = len(vocab) if isinstance(vocab, dict) else 0
         state_json = json.dumps(state, ensure_ascii=False)
 
-        conn.execute(
+        db.execute(
             """
             INSERT INTO saves (user_id, save_version, shop_name, day, money, reputation, stage, words_learned, state_json, updated_at)
             VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -577,7 +642,7 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
                 updated_at = excluded.updated_at
             """,
             (user_id, shop_name, day, money, reputation, stage, words_learned, state_json, now),
-        )
+        ).close()
 
     # ---------- Static File Serving ----------
 
@@ -612,8 +677,9 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
 def main():
     init_db()
     server = http.server.ThreadingHTTPServer((HOST, PORT), GameHandler)
+    storage = "PostgreSQL Cloud (vĩnh viễn)" if USE_PG else f"SQLite ({DB_PATH})"
     print(f"🏮 Tiệm Tạp Hoá Phố Tàu server đang chạy tại http://{HOST}:{PORT}")
-    print(f"📦 SQLite database: {DB_PATH}")
+    print(f"📦 Database: {storage}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
