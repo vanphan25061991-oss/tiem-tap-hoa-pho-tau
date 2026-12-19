@@ -1,4 +1,4 @@
-// Web Audio API BGM + SFX + Chinese TTS (/api/tts native Tingting + fixed Web Speech zh-CN fallback)
+// Web Audio API BGM + SFX + Zero-Block Chinese TTS (decodes /api/tts via AudioContext so iOS Safari/Chrome NEVER blocks after async fetch!)
 
 class SoundEngine {
   constructor() {
@@ -6,8 +6,10 @@ class SoundEngine {
     this.bgmTimer = null;
     this.bgmNoteIdx = 0;
     this.muted = false;
-    this.ttsBackendAvailable = true;
-    this.currentAudio = null;
+    this.ttsBackendDown = false;
+    this.bufferCache = new Map(); // cacheKey -> AudioBuffer
+    this.activeSource = null;
+    this.activeFetchCtrl = null;
     this._currentUtterance = null;
     this._speakTimer = null;
     this.settings = {
@@ -43,6 +45,17 @@ class SoundEngine {
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    // Silent 1-sample unlock tick for strict iOS Safari audio unlocking
+    if (this.ctx && !this._iosUnlocked) {
+      try {
+        const buf = this.ctx.createBuffer(1, 1, 22050);
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(this.ctx.destination);
+        src.start(0);
+        this._iosUnlocked = true;
+      } catch {}
+    }
     if (!this.muted && this.settings.bgmVol > 0.01 && !this.bgmTimer) {
       this.startBgm();
     }
@@ -62,9 +75,7 @@ class SoundEngine {
     this.muted = !this.muted;
     if (this.muted) {
       this.stopBgm();
-      if (this.currentAudio) {
-        try { this.currentAudio.pause(); } catch {}
-      }
+      this._stopActiveTts();
       if ('speechSynthesis' in window) {
         try { window.speechSynthesis.cancel(); } catch {}
       }
@@ -74,6 +85,17 @@ class SoundEngine {
       this.play('click');
     }
     return this.muted;
+  }
+
+  _stopActiveTts() {
+    if (this.activeFetchCtrl) {
+      try { this.activeFetchCtrl.abort(); } catch {}
+      this.activeFetchCtrl = null;
+    }
+    if (this.activeSource) {
+      try { this.activeSource.stop(); } catch {}
+      this.activeSource = null;
+    }
   }
 
   // Warm Chinatown pentatonic plucked melody (Guzheng-style)
@@ -106,7 +128,7 @@ class SoundEngine {
       const hGain = ctx.createGain();
       hGain.gain.setValueAtTime(0.18, now);
 
-      const peak = Math.max(0.001, this.settings.bgmVol * 0.19);
+      const peak = Math.max(0.001, this.settings.bgmVol * 0.2);
       gain.gain.setValueAtTime(0.0001, now);
       gain.gain.exponentialRampToValueAtTime(peak, now + 0.018);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.39);
@@ -130,7 +152,7 @@ class SoundEngine {
     }
   }
 
-  _tone(freq, dur, type = 'triangle', volScale = 0.34, delay = 0) {
+  _tone(freq, dur, type = 'triangle', volScale = 0.36, delay = 0) {
     if (this.muted || this.settings.sfxVol <= 0.01) return;
     const ctx = this.ensureCtx();
     if (!ctx) return;
@@ -161,70 +183,126 @@ class SoundEngine {
   play(name) {
     this.ensureCtx();
     if (name === 'click') {
-      this._tone(620, 0.08, 'triangle', 0.28);
+      this._tone(620, 0.08, 'triangle', 0.3);
     } else if (name === 'correct') {
-      this._tone(523.25, 0.13, 'triangle', 0.34, 0);
-      this._tone(659.25, 0.13, 'triangle', 0.34, 0.08);
-      this._tone(783.99, 0.24, 'triangle', 0.38, 0.16);
+      this._tone(523.25, 0.13, 'triangle', 0.36, 0);
+      this._tone(659.25, 0.13, 'triangle', 0.36, 0.08);
+      this._tone(783.99, 0.24, 'triangle', 0.4, 0.16);
     } else if (name === 'wrong') {
-      this._tone(220, 0.16, 'sawtooth', 0.22, 0);
-      this._tone(165, 0.22, 'sawtooth', 0.22, 0.11);
+      this._tone(220, 0.16, 'sawtooth', 0.24, 0);
+      this._tone(165, 0.22, 'sawtooth', 0.24, 0.11);
       if (this.settings.vibrate && navigator.vibrate) navigator.vibrate(70);
     } else if (name === 'coin') {
-      this._tone(987.77, 0.1, 'sine', 0.32, 0);
-      this._tone(1318.5, 0.25, 'sine', 0.36, 0.07);
+      this._tone(987.77, 0.1, 'sine', 0.34, 0);
+      this._tone(1318.5, 0.25, 'sine', 0.38, 0.07);
     } else if (name === 'register') {
-      this._tone(880, 0.09, 'triangle', 0.32, 0);
-      this._tone(1174.66, 0.11, 'triangle', 0.32, 0.06);
-      this._tone(1567.98, 0.26, 'sine', 0.36, 0.12);
+      this._tone(880, 0.09, 'triangle', 0.34, 0);
+      this._tone(1174.66, 0.11, 'triangle', 0.34, 0.06);
+      this._tone(1567.98, 0.26, 'sine', 0.38, 0.12);
     } else if (name === 'stamp') {
-      this._tone(160, 0.13, 'square', 0.3, 0);
-      this._tone(98, 0.18, 'triangle', 0.34, 0.04);
+      this._tone(160, 0.13, 'square', 0.32, 0);
+      this._tone(98, 0.18, 'triangle', 0.36, 0.04);
     } else if (name === 'fanfare') {
       [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) =>
-        this._tone(f, 0.28, 'triangle', 0.36, idx * 0.09)
+        this._tone(f, 0.28, 'triangle', 0.38, idx * 0.09)
       );
     } else if (name === 'thief') {
-      this._tone(440, 0.11, 'sawtooth', 0.25, 0);
-      this._tone(587, 0.11, 'sawtooth', 0.25, 0.12);
-      this._tone(440, 0.14, 'sawtooth', 0.25, 0.24);
+      this._tone(440, 0.11, 'sawtooth', 0.26, 0);
+      this._tone(587, 0.11, 'sawtooth', 0.26, 0.12);
+      this._tone(440, 0.14, 'sawtooth', 0.26, 0.24);
+    }
+  }
+
+  // Silently prefetch Chinese TTS AudioBuffer so playback is instant (<10ms)
+  async prefetch(zhText) {
+    if (!zhText || this.ttsBackendDown) return;
+    const rate = this.settings.ttsRate || 0.95;
+    const key = `${rate}:${zhText}`;
+    if (this.bufferCache.has(key)) return;
+    const ctx = this.ctx;
+    if (!ctx) return;
+    try {
+      const url = `/api/tts?text=${encodeURIComponent(zhText)}&rate=${encodeURIComponent(rate)}`;
+      const res = await fetch(url);
+      if (!res.ok) return;
+      const ab = await res.arrayBuffer();
+      if (ab.byteLength < 1000) return;
+      const decoded = await ctx.decodeAudioData(ab.slice(0));
+      if (this.bufferCache.size > 60) {
+        const firstKey = this.bufferCache.keys().next().value;
+        this.bufferCache.delete(firstKey);
+      }
+      this.bufferCache.set(key, decoded);
+    } catch {
+      // ignore prefetch errors
+    }
+  }
+
+  _playBuffer(audioBuffer) {
+    const ctx = this.ensureCtx();
+    if (!ctx || !audioBuffer || this.muted) return;
+    this._stopActiveTts();
+
+    const startNow = () => {
+      const src = ctx.createBufferSource();
+      src.buffer = audioBuffer;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(Math.min(1.4, Math.max(0.01, this.settings.ttsVol * 1.15)), ctx.currentTime);
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.onended = () => {
+        if (this.activeSource === src) this.activeSource = null;
+      };
+      this.activeSource = src;
+      src.start(0);
+    };
+
+    if (ctx.state === 'suspended') {
+      ctx.resume().then(startNow).catch(() => {});
+    } else {
+      startNow();
     }
   }
 
   async speak(zhText) {
     if (!zhText || this.muted || this.settings.ttsVol <= 0.01) return;
-    this.ensureCtx();
+    const ctx = this.ensureCtx();
+    const rate = this.settings.ttsRate || 0.95;
+    const key = `${rate}:${zhText}`;
 
-    // 1. Try native backend TTS (/api/tts) first for crystal-clear zh-CN audio across all browsers/webviews
-    if (this.ttsBackendAvailable) {
+    // 1. Instant playback from decoded AudioBuffer cache (0ms latency, never blocked on iOS!)
+    if (ctx && this.bufferCache.has(key)) {
+      this._playBuffer(this.bufferCache.get(key));
+      return;
+    }
+
+    // 2. Fetch from /api/tts and decode into Web Audio API AudioBuffer (immune to Safari gesture-expiry!)
+    if (ctx && !this.ttsBackendDown) {
+      this._stopActiveTts();
+      const ctrl = new AbortController();
+      this.activeFetchCtrl = ctrl;
       try {
-        const rate = this.settings.ttsRate || 0.95;
         const url = `/api/tts?text=${encodeURIComponent(zhText)}&rate=${encodeURIComponent(rate)}`;
-        const res = await fetch(url);
-        if (res.ok && res.headers.get('content-type')?.startsWith('audio/')) {
-          const blob = await res.blob();
-          if (blob.size > 1000) {
-            if (this.currentAudio) {
-              try { this.currentAudio.pause(); } catch {}
+        const res = await fetch(url, { signal: ctrl.signal });
+        if (res.status === 503) {
+          this.ttsBackendDown = true;
+        } else if (res.ok && res.headers.get('content-type')?.startsWith('audio/')) {
+          const ab = await res.arrayBuffer();
+          if (ab.byteLength > 1000) {
+            const decoded = await ctx.decodeAudioData(ab.slice(0));
+            this.bufferCache.set(key, decoded);
+            if (!ctrl.signal.aborted) {
+              this._playBuffer(decoded);
             }
-            const objUrl = URL.createObjectURL(blob);
-            const audio = new Audio(objUrl);
-            audio.volume = Math.min(1, Math.max(0, this.settings.ttsVol));
-            audio.onended = () => URL.revokeObjectURL(objUrl);
-            audio.onerror = () => URL.revokeObjectURL(objUrl);
-            this.currentAudio = audio;
-            await audio.play();
             return;
           }
-        } else {
-          this.ttsBackendAvailable = false;
         }
-      } catch {
-        this.ttsBackendAvailable = false;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return; // superseded by newer speak()
       }
     }
 
-    // 2. Fallback: Browser Web Speech API with Chromium/WebKit bug fixes
+    // 3. Fallback: Browser Web Speech API
     this._speakBrowser(zhText);
   }
 
@@ -251,7 +329,7 @@ class SoundEngine {
         if (this.zhVoice) u.voice = this.zhVoice;
         u.volume = Math.min(1, Math.max(0, this.settings.ttsVol));
         u.rate = this.settings.ttsRate || 0.95;
-        this._currentUtterance = u; // prevent GC mid-utterance
+        this._currentUtterance = u;
         u.onend = () => { this._currentUtterance = null; };
         synth.speak(u);
       };

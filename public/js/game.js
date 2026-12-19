@@ -76,6 +76,7 @@ let activeScreen = 'scrOnboard';
 // Street navigation state
 let playerX = 1010;
 let streetWalkTimer = null;
+let streetNpcTimer = null;
 const BUILDINGS = [
   { id: 'office', x: 340, name: 'Văn phòng Phố Tàu', zh: '商业办公室', sub: 'Thi giấy phép' },
   { id: 'tea', x: 640, name: 'Quán trà', zh: '茶馆', sub: 'Thuê bảo vệ' },
@@ -234,6 +235,7 @@ function initSnow() {
 // ---------- Screen Router & HUD ----------
 function showScreen(id) {
   activeScreen = id;
+  if (id !== 'scrStreet') stopStreetNpcs();
   document.querySelectorAll('.screen').forEach((el) => el.classList.toggle('active', el.id === id));
 
   const wrap = $('wrap');
@@ -658,6 +660,52 @@ function renderStreet() {
     });
 
   syncStreetCamera();
+  startStreetNpcs();
+}
+
+function stopStreetNpcs() {
+  if (streetNpcTimer) {
+    clearInterval(streetNpcTimer);
+    streetNpcTimer = null;
+  }
+}
+
+function startStreetNpcs() {
+  stopStreetNpcs();
+  const container = $('streetNpcs');
+  if (!container) return;
+
+  const npcs = [
+    { cust: CUSTOMERS[0], minX: 380, maxX: 980, x: 520, dir: 1 },
+    { cust: CUSTOMERS[1], minX: 760, maxX: 1480, x: 1180, dir: -1 },
+    { cust: CUSTOMERS[2], minX: 980, maxX: 1750, x: 1420, dir: 1 },
+    { cust: CUSTOMERS[3], minX: 280, maxX: 880, x: 760, dir: -1 },
+  ];
+
+  container.innerHTML = '';
+  const els = npcs.map((n, i) => {
+    const el = document.createElement('div');
+    el.className = 'street-npc';
+    el.style.left = `${n.x}px`;
+    el.style.bottom = `${64 + (i % 2) * 14}px`;
+    el.innerHTML = renderCustomer(n.cust, { size: 62 });
+    container.appendChild(el);
+    return el;
+  });
+
+  const stepWalk = () => {
+    npcs.forEach((n, i) => {
+      n.x = n.dir > 0 ? n.maxX : n.minX;
+      n.dir *= -1;
+      els[i].style.left = `${n.x}px`;
+    });
+  };
+
+  requestAnimationFrame(() => {
+    void container.offsetWidth;
+    stepWalk();
+  });
+  streetNpcTimer = setInterval(stepWalk, 5600);
 }
 
 function syncStreetCamera() {
@@ -1277,12 +1325,31 @@ function openShop() {
 
   renderShelves();
   updateShopClock();
+  sound.prefetch('多少钱？');
 
   // Walk in 3 customers from the left door (出口) staggered smoothly
   for (let s = 0; s < 3; s++) {
     const t = setTimeout(() => spawnCustomerIntoSlot(s), s * (shopSpeed === 2 ? 260 : 420));
     shopSession.timers.push(t);
   }
+
+  // Gentle browsing stroll so waiting customers actively wander left/right in front of shelves
+  shopSession.browseInterval = setInterval(() => {
+    if (!shopSession || shopSession.closed) return;
+    shopSession.slots.forEach((o, idx) => {
+      if (!o || !o.arrived || !o.el || o.el.classList.contains('leaving')) return;
+      if (Math.random() > 0.55) return;
+      const base = SHOP_SLOT_X[idx];
+      const delta = idx === 2 ? Math.round((Math.random() - 0.3) * 26) : Math.round((Math.random() - 0.5) * 28);
+      o.el.classList.add('walking');
+      o.el.style.transitionDuration = '750ms';
+      o.el.style.left = `${base + delta}px`;
+      const stopT = setTimeout(() => {
+        if (o.el && !o.el.classList.contains('leaving')) o.el.classList.remove('walking');
+      }, 780);
+      shopSession.timers.push(stopT);
+    });
+  }, 2400);
 }
 
 function renderShelves() {
@@ -1407,16 +1474,14 @@ function spawnCustomerIntoSlot(slotIdx) {
   };
   order.el = actor;
   $('shopCustomers').appendChild(actor);
+  sound.prefetch(order.hz);
 
-  // Trigger smooth walk animation from door (-48px) into assigned slot X
+  // Force reflow before updating left so CSS walk transition ALWAYS fires smoothly
   const targetX = SHOP_SLOT_X[slotIdx];
   const walkDuration = shopSpeed === 2 ? 550 : 950;
   actor.style.transitionDuration = `${walkDuration}ms`;
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      actor.style.left = `${targetX}px`;
-    });
-  });
+  void actor.offsetWidth;
+  actor.style.left = `${targetX}px`;
 
   const arriveTimer = setTimeout(() => {
     if (!shopSession || shopSession.closed || shopSession.slots[slotIdx] !== order) return;
@@ -1708,6 +1773,7 @@ function handleOutOfStock() {
 function finishShopDay() {
   if (!shopSession) return;
   shopSession.closed = true;
+  if (shopSession.browseInterval) clearInterval(shopSession.browseInterval);
   (shopSession.timers || []).forEach((t) => clearTimeout(t));
   clearInterval(checkoutTimer);
   clearTimeout(thiefTimeout);
