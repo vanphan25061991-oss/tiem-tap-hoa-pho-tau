@@ -16,8 +16,9 @@ import {
   SCRATCH_PRIZES,
   STAGES,
   generatePriceOptions,
+  priceToChinese,
   qtyToChinese,
-} from './data.js';
+} from './data.js?v=11';
 import { renderAvatar, renderCat, renderCustomer, renderItemIcon, renderVendor } from './svg.js';
 import { sound } from './audio.js';
 import { api } from './api.js';
@@ -863,10 +864,10 @@ function openMarket() {
   } else {
     $('marketWorkArea').classList.add('hidden');
     $('marketPicker').classList.remove('hidden');
-    // Default to "Hàng cũ nhập bù" if player already finished morning trip or has empty stock, else "all"
+    // Keep low-stock old items pre-selected, leave NEW words at 0/3 so player chooses manually!
     const hasEmptyOld = Object.keys(state.vocab).some((id) => (state.inventory[id] || 0) <= 1);
     pickerCat = state.phase !== 'morning' ? 'restock' : hasEmptyOld ? 'restock' : 'all';
-    pickerSelected = suggestMarketItems();
+    pickerSelected = getInitialOldRestockPicks();
     renderPicker();
   }
 }
@@ -876,6 +877,14 @@ function getUnlockedItems() {
   return ITEMS.filter((i) => unlockedCats.has(i.cat));
 }
 
+function getInitialOldRestockPicks() {
+  return getUnlockedItems()
+    .filter((i) => state.vocab[i.id] && (state.inventory[i.id] || 0) <= 1)
+    .sort((a, b) => (state.inventory[a.id] || 0) - (state.inventory[b.id] || 0))
+    .slice(0, 4)
+    .map((i) => i.id);
+}
+
 function suggestMarketItems() {
   const pool = getUnlockedItems();
   const unseen = pool.filter((i) => !state.vocab[i.id]);
@@ -883,7 +892,7 @@ function suggestMarketItems() {
     .filter((i) => state.vocab[i.id] && (state.inventory[i.id] || 0) <= 2)
     .sort((a, b) => (state.inventory[a.id] || 0) - (state.inventory[b.id] || 0));
 
-  const newPicks = state.phase === 'morning' ? shuffle(unseen).slice(0, MAX_NEW_PER_TRIP) : [];
+  const newPicks = shuffle(unseen).slice(0, MAX_NEW_PER_TRIP);
   const oldPicks = lowOld.slice(0, 3);
   return [...oldPicks.map((i) => i.id), ...newPicks.map((i) => i.id)];
 }
@@ -997,6 +1006,12 @@ function startMarketFlow(itemIds, clearanceIds = []) {
 
   const firstItemIsOld = sortedQueue.length > 0 && !!state.vocab[sortedQueue[0]];
 
+  // Prefetch pronunciation of all queued items & clearance items so Flashcards auto-speak INSTANTLY!
+  [...clearanceIds, ...sortedQueue].forEach((id) => {
+    const it = ITEM_MAP[id];
+    if (it) sound.prefetch(it.hz);
+  });
+
   marketSession = {
     clearanceQueue: clearanceIds,
     clearanceIdx: 0,
@@ -1041,19 +1056,20 @@ function renderMarketStep() {
     const options = shuffle([item, ...distractors]);
 
     $('marketCardBody').innerHTML = `
-      <div style="font-size:12px;font-weight:800;color:#C45A00;">ÔN TẬP NGHE · GIẢM GIÁ SỈ</div>
-      <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin:10px 0 6px;">
-        <span class="zh" style="font-size:21px;font-weight:900;">听一听，是哪个？</span>
-        <button type="button" class="speak-btn" id="btnSpeakClear">🔊</button>
+      <div style="font-size:12px;font-weight:800;color:#C45A00;">ÔN TẬP NGHE · GIẢM GIÁ SỈ 30%</div>
+      <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin:10px 0 8px;">
+        <button type="button" class="speak-btn" id="btnSpeakClear" style="width:48px;height:48px;font-size:22px;">🔊</button>
+        <div style="text-align:left;">
+          <div class="zh" style="font-size:21px;font-weight:900;">听一听，是哪个？</div>
+          <div style="font-size:12px;font-weight:800;color:#0E8A61;">Tīng yi tīng, shì nǎge? · Nghe rồi chọn hình</div>
+        </div>
       </div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Bấm loa để nghe và chọn đúng món hàng</div>
       <div class="quiz-grid" id="clearChoices">
         ${options
           .map(
             (opt) => `
-          <button type="button" class="quiz-opt" data-cid="${opt.id}" style="display:flex;align-items:center;gap:10px;justify-content:center;">
-            ${renderItemIcon(opt.id, 38)}
-            <span style="font-weight:800;font-size:13px;">${opt.vi}</span>
+          <button type="button" class="quiz-opt" data-cid="${opt.id}" style="display:flex;align-items:center;justify-content:center;padding:12px;">
+            ${renderItemIcon(opt.id, 46)}
           </button>`
           )
           .join('')}
@@ -1127,8 +1143,8 @@ function renderMarketStep() {
       renderMarketStep();
     };
   } else if (ms.step === 'quiz') {
-    // Rotate 4 authentic quiz formats
-    const mode = ms.idx % 4;
+    // Rotate 5 authentic quiz formats (including Listening-to-Picture from original!)
+    const mode = ms.idx % 5;
     const distractors = shuffle(ITEMS.filter((x) => x.id !== item.id)).slice(0, 3);
     const options = shuffle([item, ...distractors]);
 
@@ -1145,12 +1161,20 @@ function renderMarketStep() {
           <button type="button" class="speak-btn" id="btnQuizSpeak">🔊</button>
         </div>
         <div style="font-size:13px;color:var(--muted);">是什么意思？ (Nghĩa là gì?)</div>`;
-    } else {
+    } else if (mode === 3) {
       promptHtml = `<div style="display:flex;align-items:center;justify-content:center;gap:8px;">
           <span style="font-size:24px;font-weight:900;color:#1F835F;">${item.py}</span>
           <button type="button" class="speak-btn" id="btnQuizSpeak">🔊</button>
         </div>
         <div style="font-size:13px;color:var(--muted);">Chọn đúng chữ Hán tương ứng</div>`;
+    } else {
+      promptHtml = `<div style="display:flex;align-items:center;justify-content:center;gap:12px;margin:4px 0 8px;">
+          <button type="button" class="speak-btn" id="btnQuizSpeak" style="width:46px;height:46px;font-size:20px;">🔊</button>
+          <div style="text-align:left;">
+            <div class="zh" style="font-size:20px;font-weight:900;">听一听，是哪个？</div>
+            <div style="font-size:12px;font-weight:800;color:#0E8A61;">Tīng yi tīng, shì nǎge? · Nghe rồi chọn hình</div>
+          </div>
+        </div>`;
     }
 
     $('marketCardBody').innerHTML = `
@@ -1158,6 +1182,11 @@ function renderMarketStep() {
       <div class="quiz-grid" id="marketQuizChoices">
         ${options
           .map((opt) => {
+            if (mode === 4) {
+              return `<button type="button" class="quiz-opt" data-qid="${opt.id}" style="display:flex;align-items:center;justify-content:center;padding:12px;">
+                ${renderItemIcon(opt.id, 44)}
+              </button>`;
+            }
             if (mode === 2) {
               return `<button type="button" class="quiz-opt" data-qid="${opt.id}" style="font-size:14px;font-weight:800;">${opt.vi}</button>`;
             }
@@ -1176,6 +1205,7 @@ function renderMarketStep() {
 
     const spk = $('btnQuizSpeak');
     if (spk) spk.onclick = () => sound.speak(item.hz);
+    if (mode === 4) sound.speak(item.hz);
 
     $('marketQuizChoices')
       .querySelectorAll('[data-qid]')
@@ -1197,15 +1227,25 @@ function renderMarketStep() {
         };
       });
   } else if (ms.step === 'qty') {
-    $('vendorQuote').textContent = `胖老板: Lấy mấy ${item.mw} (${item.mwPy}) ${item.hz}?`;
-    const qtys = [2, 3, 5];
+    const hasDisc = totalDisc > 0;
+    const discPct = Math.round(totalDisc * 100);
+    $('vendorQuote').textContent = hasDisc
+      ? `胖老板: Đã giảm ${discPct}%! Lấy mấy ${item.mw} ${item.hz}?`
+      : `胖老板: Lấy mấy ${item.mw} (${item.mwPy}) ${item.hz}?`;
+    const qtys = [1, 2, 3, 5];
+    const profitEach = Math.max(1, item.price - unitCost);
     $('marketCardBody').innerHTML = `
-      <div style="font-size:12px;font-weight:800;color:#1F835F;">CHỌN SỐ LƯỢNG NHẬP (Vốn còn: ¥${state.money - ms.cart.reduce((s, c) => s + c.totalCost, 0)})</div>
+      <div style="font-size:12px;font-weight:800;color:#1F835F;">
+        CHỌN SỐ LƯỢNG NHẬP (Vốn còn: ¥${state.money - ms.cart.reduce((s, c) => s + c.totalCost, 0)})
+        ${hasDisc ? `<span class="disc-badge">🔥 GIẢM ${discPct}%</span>` : ''}
+      </div>
       <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0;">
         ${renderItemIcon(item.id, 44)}
         <div style="text-align:left;">
           <div class="zh" style="font-size:22px;font-weight:900;">${item.hz} <span style="font-size:14px;color:#1F835F;">${item.py}</span></div>
-          <div style="font-size:12px;color:var(--muted);">Giá sỉ: ¥${unitCost}/${item.mw} · Bán lẻ: ¥${item.price}</div>
+          <div style="font-size:12px;color:var(--muted);">
+            Nhập ${hasDisc ? `<s style="opacity:0.6;">¥${item.cost}</s> <strong style="color:#D83232;">¥${unitCost}</strong>` : `<strong>¥${unitCost}</strong>`} → bán <strong>¥${item.price}</strong> · <span style="color:#0E8A61;font-weight:800;">lãi ¥${profitEach} mỗi ${item.mw}</span>
+          </div>
         </div>
       </div>
       <div class="qty-row" style="justify-content:center;" id="qtyChoices">
@@ -1213,10 +1253,11 @@ function renderMarketStep() {
           .map((q) => {
             const qz = qtyToChinese(q, item.mw);
             const total = q * unitCost;
+            const origTotal = q * item.cost;
             return `<button type="button" class="qty-btn" data-qty="${q}">
               <strong class="zh">${qz.hz}${item.mw}</strong>
               <div>${qz.py} ${item.mwPy}</div>
-              <span>×${q} · ¥${total}</span>
+              <span>×${q} · ${hasDisc ? `<s style="opacity:0.55;">¥${origTotal}</s> <b style="color:#D83232;">¥${total}</b>` : `¥${total}`}</span>
             </button>`;
           })
           .join('')}
@@ -1327,6 +1368,11 @@ function openShop() {
     tips: 0,
     cogs: 0,
     repGain: 0,
+    regularSeen: 0,
+    regularServed: 0,
+    regularTips: 0,
+    thiefLostItems: 0,
+    thiefLostCost: 0,
     minute: 9 * 60,
     slots: [null, null, null], // 3 concurrent customers
     activeSlot: -1,
@@ -1441,8 +1487,13 @@ function buildCustomerOrder(excludeCustIds = []) {
 
   const item = ITEM_MAP[itemId];
   const stock = state.inventory[itemId] || 0;
-  const qty = stock >= 2 && Math.random() < 0.45 ? 2 : 1;
-  const tpl = ORDER_TEMPLATES[Math.floor(Math.random() * ORDER_TEMPLATES.length)];
+  // Progressive quantities matching original pacing: Day 1 = 1, Day 2 = 1-2, Day 3+ = 1-3 (capped by stock)
+  let maxQty = 1;
+  if (state.day === 2) maxQty = Math.min(2, Math.max(1, stock));
+  else if (state.day >= 3) maxQty = Math.min(3, Math.max(1, stock));
+  const qty = maxQty === 1 ? 1 : 1 + Math.floor(Math.random() * maxQty);
+  const eligibleTpls = ORDER_TEMPLATES.filter((t) => (t.minDay || 1) <= state.day);
+  const tpl = eligibleTpls[Math.floor(Math.random() * eligibleTpls.length)] || ORDER_TEMPLATES[0];
   const qz = qtyToChinese(qty, item.mw);
   const availCusts = CUSTOMERS.filter((c) => !excludeCustIds.includes(c.id));
   const pool = availCusts.length > 0 ? availCusts : CUSTOMERS;
@@ -1477,6 +1528,7 @@ function spawnCustomerIntoSlot(slotIdx) {
   const order = buildCustomerOrder(usedIds);
   order.slotIdx = slotIdx;
   shopSession.spawned++;
+  if (order.cust.regular) shopSession.regularSeen++;
   shopSession.slots[slotIdx] = order;
 
   const actor = document.createElement('div');
@@ -1539,15 +1591,20 @@ function selectCustomerSlot(slotIdx, speakNow = false) {
   });
 
   const lvlObj = LEVELS.find((l) => l.id === state.level) || LEVELS[0];
-  $('orderCustName').textContent = `${order.cust.regular ? '❤ Khách quen · ' : ''}${order.cust.name} (${order.cust.vi})`;
+  const isRegularBlind = order.cust.regular && state.day >= 3;
+  $('orderCustName').textContent = isRegularBlind
+    ? `❤ Khách quen · ${order.cust.name} (${order.cust.vi})`
+    : `${order.cust.regular ? '❤ ' : ''}${order.cust.name} (${order.cust.vi})`;
   $('orderHearts').textContent = '❤️'.repeat(order.hearts) + '🤍'.repeat(2 - order.hearts);
   $('orderHz').textContent = order.hz;
   $('orderPy').textContent = order.py;
-  $('orderPy').classList.toggle('hidden', !lvlObj.showPinyin);
+  $('orderPy').classList.toggle('hidden', !lvlObj.showPinyin || isRegularBlind);
   $('orderVi').textContent = order.vi;
   $('orderVi').classList.add('hidden');
   $('orderCard').classList.remove('hidden');
-  $('orderHintBar').textContent = 'Chạm vào món khách gọi trên kệ hoặc tủ lạnh';
+  $('orderHintBar').textContent = isRegularBlind
+    ? '❤ Khách quen chỉ nói tên món (ẩn Pinyin) · nghe kỹ nhận thêm tip!'
+    : 'Chạm vào món khách gọi trên kệ hoặc tủ lạnh';
   $('orderHintBar').classList.remove('hidden');
 
   if (speakNow) sound.speak(order.hz);
@@ -1657,10 +1714,21 @@ function triggerThiefEvent(refillSlotIdx = 0) {
   clearTimeout(thiefTimeout);
   thiefTimeout = setTimeout(() => {
     $('thiefAlert').classList.add('hidden');
-    state.money = Math.max(0, state.money - 15);
-    shopSession.lost++;
+    const stocked = Object.keys(state.inventory).filter((id) => state.inventory[id] > 0);
+    let lostCost = 10;
+    if (stocked.length > 0) {
+      const stolenId = stocked[Math.floor(Math.random() * stocked.length)];
+      state.inventory[stolenId] = Math.max(0, state.inventory[stolenId] - 1);
+      lostCost = ITEM_MAP[stolenId]?.cost || 10;
+      renderShelves();
+    } else {
+      state.money = Math.max(0, state.money - 15);
+      lostCost = 15;
+    }
+    shopSession.thiefLostItems++;
+    shopSession.thiefLostCost += lostCost;
     updateHud();
-    showToast('Ôi không! Kẻ trộm chạy thoát mất ¥15! (Lên GĐ2 thuê Anh Hổ bảo vệ nhé)');
+    showToast(`Ôi không! Kẻ trộm cuỗm mất 1 món (vốn ¥${lostCost})! Lên GĐ2 thuê Anh Hổ bảo vệ nhé.`);
     resumeShop();
   }, totalMs);
 
@@ -1804,6 +1872,10 @@ function openCheckoutMiniGame(ord) {
   $('btnCheckoutSpeak').onclick = () => sound.speak('多少钱？');
   sound.speak('多少钱？');
 
+  // Day 1-3 shows 1-10 Chinese numeral cheat sheet; Day 4+ removes it just like original!
+  const cs = $('checkoutCheatSheet');
+  if (cs) cs.classList.toggle('hidden', state.day >= 4);
+
   const extraMs = hasRobotBuff('extraCheckoutTime') ? 4000 : 0;
   const totalMs = (shopSpeed === 2 ? 5500 : 8500) + extraMs;
   const start = performance.now();
@@ -1824,28 +1896,34 @@ function openCheckoutMiniGame(ord) {
     clearInterval(checkoutTimer);
 
     let tip = !shopSession.hintUsed && fastBonus ? 3 + Math.floor(Math.random() * 4) : 0;
+    const regularBonus = ord.cust.regular && !shopSession.hintUsed ? 4 : 0;
     if (tip > 0 && hasPetBuff('tipBoost')) tip = Math.ceil(tip * 1.25);
+    const totalTip = tip + regularBonus;
     const rev = exactTotal;
     const robotBonus = hasRobotBuff('vipTraffic') ? Math.ceil(exactTotal * 0.25) : 0;
-    let repEarned = tip > 0 ? 12 : 8;
+    let repEarned = totalTip > 0 ? 12 : 8;
     if (hasPetBuff('repBoost')) repEarned = Math.ceil(repEarned * 1.25);
 
     shopSession.served++;
+    if (ord.cust.regular) {
+      shopSession.regularServed++;
+      shopSession.regularTips += totalTip;
+    }
     shopSession.revenue += rev;
-    shopSession.tips += tip + robotBonus;
+    shopSession.tips += totalTip + robotBonus;
     shopSession.cogs += ord.totalCost;
     shopSession.repGain += repEarned;
     shopSession.minute += Math.round(520 / shopSession.quota);
 
-    state.money += rev + tip + robotBonus;
+    state.money += rev + totalTip + robotBonus;
     state.rep += repEarned;
-    state.stars = Math.min(5.0, +(state.stars + (tip > 0 ? 0.08 : 0.03)).toFixed(2));
+    state.stars = Math.min(5.0, +(state.stars + (totalTip > 0 ? 0.08 : 0.03)).toFixed(2));
     updateHud();
     updateShopClock();
 
     showToast(
-      tip > 0
-        ? `Chuẩn xác! +¥${rev} & tip +¥${tip}${robotBonus ? ` (+¥${robotBonus} Robot)` : ''}!`
+      totalTip > 0
+        ? `Chuẩn xác! +¥${rev} & tip +¥${totalTip}${regularBonus ? ' (❤ Khách quen)' : ''}${robotBonus ? ` (+¥${robotBonus} Robot)` : ''}!`
         : `Đã thu +¥${rev}!`
     );
 
@@ -1909,13 +1987,13 @@ function handleOutOfStock() {
     shopSession.lost++;
     state.stars = Math.max(1.0, +(state.stars - 0.1).toFixed(2));
     sound.play('wrong');
-    showToast(`Trên kệ vẫn còn ${ord.item.hz} mà! Khách hơi tiếc...`);
+    showToast(`Có hàng mà! ${ord.item.hz} vẫn còn trên kệ. Khách bỏ đi rồi!`);
   } else {
     shopSession.served++;
-    shopSession.repGain += 4;
-    state.rep += 4;
-    sound.play('click');
-    showToast('Báo hết hàng lịch sự (没有了) · Khách hẹn mai quay lại!');
+    shopSession.repGain += 5;
+    state.rep += 5;
+    sound.play('correct');
+    showToast(`Đúng rồi! Hết hàng · nói 没有了 (méiyǒu le) · +5 uy tín · mai nhớ nhập thêm ${ord.item.hz} nhé!`);
   }
   shopSession.minute += Math.round(480 / shopSession.quota);
   updateHud();
@@ -1944,8 +2022,18 @@ function openLedger() {
   $('ledgerDayLabel').textContent = `Sổ cuối ngày · 第${state.day}天`;
   $('lgRev').textContent = `+¥${s.revenue}`;
   $('lgTip').textContent = `+¥${s.tips}`;
+  $('lgRegular').textContent = `${s.regularServed || 0}/${s.regularSeen || 0} · tip +¥${s.regularTips || 0}`;
   $('lgCost').textContent = `-¥${s.cogs}`;
   $('lgLost').textContent = `${s.lost} khách`;
+  const thiefRow = $('lgThiefRow');
+  if (thiefRow) {
+    if ((s.thiefLostItems || 0) > 0) {
+      thiefRow.classList.remove('hidden');
+      $('lgThief').textContent = `-${s.thiefLostItems} món (vốn ¥${s.thiefLostCost || 0})`;
+    } else {
+      thiefRow.classList.add('hidden');
+    }
+  }
   $('lgProfit').textContent = `${profit >= 0 ? '+' : ''}¥${profit}`;
   $('lgProfit').style.color = profit >= 0 ? '#1F835F' : 'var(--red)';
 
@@ -2072,11 +2160,11 @@ function advanceToNextMorning() {
   }
 }
 
-// ---------- Screen 8: Business Licenses (Văn phòng Phố Tàu) ----------
+// ---------- Screen 8: Business Licenses (Văn phòng Phố Tàu · Thi dịch câu) ----------
 function openLicence() {
   showScreen('scrLicence');
   $('licOverview').classList.remove('hidden');
-  $('licExamArena').classList.add('hidden');
+  $('licExamModal').classList.add('hidden');
   renderLicenceView();
 }
 
@@ -2085,8 +2173,11 @@ function renderLicenceView() {
     const catItems = ITEMS.filter((i) => i.cat === c.id);
     const soldUnique = catItems.filter((i) => (state.soldCounts[i.id] || 0) > 0).length;
     return `<button type="button" class="lic-cat-btn ${licCat === c.id ? 'active' : ''}" data-lcat="${c.id}">
-      <span>${c.hz} ${c.vi}</span>
-      <span>${soldUnique}/${catItems.length}</span>
+      <span style="display:inline-flex;align-items:center;gap:5px;">
+        ${renderItemIcon(c.icon, 18)}
+        <span>${c.hz} ${c.vi}</span>
+      </span>
+      <span style="color:var(--muted);">${soldUnique}/${catItems.length}</span>
     </button>`;
   }).join('');
 
@@ -2099,26 +2190,50 @@ function renderLicenceView() {
   const curCat = CATEGORIES.find((c) => c.id === licCat) || CATEGORIES[0];
   const catItems = ITEMS.filter((i) => i.cat === curCat.id);
   const soldItems = catItems.filter((i) => (state.soldCounts[i.id] || 0) > 0);
-  $('licCatHeadline').textContent = `${curCat.vi} đã bán được: ${soldItems.length}/${catItems.length} món`;
+  // Show up to 3 actual sold-item SVG icons in the mint header (or category icon if 0 sold)
+  const bannerIcons = soldItems.length > 0 ? soldItems.slice(0, 3) : [{ id: curCat.icon }];
+  $('licCatIcon').innerHTML = `<div style="display:flex;align-items:center;gap:4px;">${bannerIcons.map((it) => renderItemIcon(it.id, 28)).join('')}</div>`;
+  $('licCatHeadline').textContent = `${curCat.vi} đã bán được: ${soldItems.length} món`;
   $('licCatWords').textContent =
-    soldItems.length > 0 ? soldItems.map((i) => `${i.hz} (${i.vi})`).join(' · ') : 'Chưa bán món nào trong danh mục này';
+    soldItems.length > 0 ? soldItems.map((i) => i.hz).join(' · ') : 'Chưa bán món nào trong danh mục này';
 
   $('licExamsList').innerHTML = LICENSE_EXAMS.map((ex) => {
-    const passed = state.licenses[ex.id]?.passed;
+    const rec = state.licenses[ex.id] || {};
+    const passed = !!rec.passed;
+    const paid = !!rec.paid;
     const locked = state.day < ex.unlockDay;
+    const examPool = ITEMS.filter((i) => ex.cats.includes(i.cat));
+    const badgeItems = examPool.slice(0, 6);
+    const slotsHtml = badgeItems
+      .map((it) => {
+        const revealed = passed && (state.vocab[it.id] || (state.soldCounts[it.id] || 0) > 0);
+        return revealed
+          ? `<span class="lic-slot-circle unlocked" title="${it.hz} (${it.vi})">${renderItemIcon(it.id, 18)}</span>`
+          : `<span class="lic-slot-circle">?</span>`;
+      })
+      .join('');
+
+    const fee = ex.fee || 20;
+    const btnLabel = paid ? 'Thi lại · miễn phí' : `Thi dịch câu · ¥${fee}`;
+
     return `
       <div class="lic-exam-row">
-        <div>
-          <strong style="font-size:13px;">${ex.title}</strong>
-          <div style="font-size:11px;color:var(--muted);">Ngày ${ex.unlockDay} · thi dịch 10 câu · thưởng +¥${ex.rewardMoney} &amp; +${ex.rewardRep} Uy tín</div>
+        <div style="min-width:144px;">
+          <strong style="font-size:12.5px;display:block;">${ex.title}</strong>
+          <div style="font-size:10.5px;color:var(--muted);">
+            Ngày ${ex.unlockDay} · ${examPool.length} món · <strong style="color:#C45A00;">dịch 10 câu</strong>
+          </div>
         </div>
-        ${
-          passed
-            ? `<span class="stamp-badge">已通过 Đậu (${state.licenses[ex.id].score}/10)</span>`
-            : locked
-            ? `<button type="button" class="btn btn-paper btn-sm" disabled>Mở ngày ${ex.unlockDay}</button>`
-            : `<button type="button" class="btn btn-orange btn-sm" data-exam="${ex.id}">Thi ngay ▶</button>`
-        }
+        <div class="lic-slots">${slotsHtml}</div>
+        <div style="flex-shrink:0;">
+          ${
+            passed
+              ? `<span class="lic-granted-pill">Đã cấp ✓</span>`
+              : locked
+              ? `<button type="button" class="btn btn-paper btn-sm" style="min-width:104px;background:#EAE0CC;border-color:transparent;box-shadow:none;color:#8A7660;" disabled>Mở ngày ${ex.unlockDay}</button>`
+              : `<button type="button" class="btn btn-red btn-sm" style="min-width:104px;padding:6px 10px;font-size:11.5px;" data-exam="${ex.id}">${btnLabel}</button>`
+          }
+        </div>
       </div>`;
   }).join('');
 
@@ -2129,71 +2244,308 @@ function renderLicenceView() {
     });
 }
 
+function viQtyWord(q, cap = false) {
+  if (q === 1) return cap ? 'Một' : 'một';
+  if (q === 2) return cap ? 'Hai' : 'hai';
+  return String(q);
+}
+
+function capFirst(s) {
+  return s ? s[0].toUpperCase() + s.slice(1) : s;
+}
+
+function buildSentenceVariant(pattern, item, qty, priceOverride = null) {
+  const qz = qtyToChinese(qty, item.mw);
+  if (pattern === 'want') {
+    return {
+      hz: `我要${qz.hz}${item.mw}${item.hz}。`,
+      py: `Wǒ yào ${qz.py} ${item.mwPy} ${item.py}.`,
+      vi: `Tôi muốn ${viQtyWord(qty)} ${item.vi}.`,
+      hasQty: true,
+    };
+  }
+  if (pattern === 'wantBuy') {
+    return {
+      hz: `我想买${qz.hz}${item.mw}${item.hz}。`,
+      py: `Wǒ xiǎng mǎi ${qz.py} ${item.mwPy} ${item.py}.`,
+      vi: `Tôi muốn mua ${viQtyWord(qty)} ${item.vi}.`,
+      hasQty: true,
+    };
+  }
+  if (pattern === 'buy') {
+    return {
+      hz: `我买${qz.hz}${item.mw}${item.hz}。`,
+      py: `Wǒ mǎi ${qz.py} ${item.mwPy} ${item.py}.`,
+      vi: `Tôi mua ${viQtyWord(qty)} ${item.vi}.`,
+      hasQty: true,
+    };
+  }
+  if (pattern === 'pleaseGive') {
+    return {
+      hz: `请给我${qz.hz}${item.mw}${item.hz}。`,
+      py: `Qǐng gěi wǒ ${qz.py} ${item.mwPy} ${item.py}.`,
+      vi: `Làm ơn đưa tôi ${viQtyWord(qty)} ${item.vi}.`,
+      hasQty: true,
+    };
+  }
+  if (pattern === 'boss') {
+    return {
+      hz: `老板，来${qz.hz}${item.mw}${item.hz}！`,
+      py: `Lǎobǎn, lái ${qz.py} ${item.mwPy} ${item.py}!`,
+      vi: `Chủ tiệm ơi, cho ${viQtyWord(qty)} ${item.vi}!`,
+      hasQty: true,
+    };
+  }
+  if (pattern === 'thisIs') {
+    return {
+      hz: `这是${item.hz}。`,
+      py: `Zhè shì ${item.py}.`,
+      vi: `Đây là ${item.vi}.`,
+      hasQty: false,
+    };
+  }
+  if (pattern === 'hasQ') {
+    return {
+      hz: `有${item.hz}吗？`,
+      py: `Yǒu ${item.py} ma?`,
+      vi: `Có ${item.vi} không?`,
+      hasQty: false,
+    };
+  }
+  // 'price' pattern: e.g. 两瓶绿茶十块。 / 一瓶水三块。
+  const total = priceOverride != null ? priceOverride : item.price * qty;
+  const pz = priceToChinese(total);
+  return {
+    hz: `${qz.hz}${item.mw}${item.hz}${pz.hz}。`,
+    py: `${capFirst(qz.py)} ${item.mwPy} ${item.py} ${pz.py}.`,
+    vi: `${viQtyWord(qty, true)} ${item.vi} giá ¥${total}.`,
+    hasQty: true,
+    isPrice: true,
+    total,
+  };
+}
+
+function buildLicenseExamQuestions(ex) {
+  const learnedItems = Object.keys(state.vocab)
+    .map((id) => ITEM_MAP[id])
+    .filter(Boolean);
+  const catPool = ITEMS.filter((i) => ex.cats.includes(i.cat));
+  const starterPool = DAY1_STARTER_IDS.map((id) => ITEM_MAP[id]).filter(Boolean);
+
+  // Authentic mix: prioritize items the player has learned + category exam items
+  const combinedMap = new Map();
+  shuffle(learnedItems).forEach((it) => combinedMap.set(it.id, it));
+  shuffle(catPool).forEach((it) => combinedMap.set(it.id, it));
+  starterPool.forEach((it) => combinedMap.set(it.id, it));
+  const pool = [...combinedMap.values()];
+
+  // 10-question schedule matching original 4 formats:
+  // vi2zh (3), listen (2), zh2vi (3), zh_nopy price (2)
+  const schedule = [
+    { mode: 'vi2zh', pattern: 'want' },
+    { mode: 'listen', pattern: 'thisIs' },
+    { mode: 'zh2vi', pattern: 'want' },
+    { mode: 'zh_nopy', pattern: 'price' },
+    { mode: 'vi2zh', pattern: 'wantBuy' },
+    { mode: 'zh2vi', pattern: 'hasQ' },
+    { mode: 'listen', pattern: 'want' },
+    { mode: 'zh_nopy', pattern: 'price' },
+    { mode: 'vi2zh', pattern: 'pleaseGive' },
+    { mode: 'zh2vi', pattern: 'boss' },
+  ];
+
+  return schedule.map((spec, idx) => {
+    const item = pool[idx % pool.length];
+    const qty = Math.random() < 0.5 ? 1 : 2;
+    const otherQty = qty === 1 ? 2 : 1;
+    const correct = buildSentenceVariant(spec.pattern, item, qty);
+    const others = shuffle(pool.filter((x) => x.id !== item.id));
+
+    const optList = [{ ...correct, correct: true }];
+    const seenKeys = new Set([spec.mode === 'vi2zh' ? correct.hz : correct.vi]);
+
+    const pushCandidate = (cand) => {
+      const key = spec.mode === 'vi2zh' ? cand.hz : cand.vi;
+      if (seenKeys.has(key) || optList.length >= 4) return;
+      seenKeys.add(key);
+      optList.push({ ...cand, correct: false });
+    };
+
+    if (spec.pattern === 'price') {
+      // Distractor 1: same item, opposite qty
+      pushCandidate(buildSentenceVariant('price', item, otherQty));
+      // Distractor 2: same item & qty, nearby wrong price
+      const altPrice = Math.max(2, correct.total + (Math.random() < 0.5 ? 2 : -2) || 4);
+      pushCandidate(buildSentenceVariant('price', item, qty, altPrice === correct.total ? correct.total + 3 : altPrice));
+      // Distractor 3+: different items
+      for (const o of others) pushCandidate(buildSentenceVariant('price', o, qty));
+    } else if (correct.hasQty) {
+      // Distractor 1: same item, opposite qty (tests 一 vs 两!)
+      pushCandidate(buildSentenceVariant(spec.pattern, item, otherQty));
+      // Distractors 2-3: different items with authentic measure words
+      for (const o of others) pushCandidate(buildSentenceVariant(spec.pattern, o, qty));
+    } else {
+      for (const o of others) pushCandidate(buildSentenceVariant(spec.pattern, o, 1));
+    }
+
+    return {
+      mode: spec.mode,
+      pattern: spec.pattern,
+      item,
+      correct,
+      options: shuffle(optList),
+    };
+  });
+}
+
 function startLicenseExam(examId) {
   const ex = LICENSE_EXAMS.find((e) => e.id === examId);
-  const pool = ITEMS.filter((i) => ex.cats.includes(i.cat));
-  const questions = shuffle(pool).slice(0, 10);
-  examSession = { exam: ex, questions, idx: 0, score: 0 };
+  if (!ex) return;
+  const rec = state.licenses[ex.id] || {};
+  const fee = ex.fee || 20;
 
-  $('licOverview').classList.add('hidden');
-  $('licExamArena').classList.remove('hidden');
+  if (!rec.paid && state.money >= fee) {
+    state.money -= fee;
+    state.licenses[ex.id] = { ...rec, paid: true };
+    persistState();
+    updateHud();
+    showToast(`Đã đóng lệ phí thi ¥${fee} · thi lại không mất thêm!`);
+  } else if (!rec.paid) {
+    state.licenses[ex.id] = { ...rec, paid: true };
+    persistState();
+    showToast('Văn phòng Phố Tàu hỗ trợ miễn phí lệ phí thi cho bạn!');
+  }
+
+  const questions = buildLicenseExamQuestions(ex);
+  // Prefetch all 10 exam Chinese sentences for instant zero-lag audio
+  questions.forEach((q) => sound.prefetch(q.correct.hz));
+  examSession = { exam: ex, questions, idx: 0, score: 0, locked: false };
+
+  $('licExamModal').classList.remove('hidden');
+  $('btnExamQuit').onclick = () => {
+    sound.play('click');
+    $('licExamModal').classList.add('hidden');
+    renderLicenceView();
+  };
   renderExamQuestion();
 }
 
 function renderExamQuestion() {
   const es = examSession;
+  if (!es) return;
+
   if (es.idx >= es.questions.length) {
     const passed = es.score >= 7;
     if (passed) {
-      state.licenses[es.exam.id] = { passed: true, score: es.score };
+      state.licenses[es.exam.id] = { ...(state.licenses[es.exam.id] || {}), paid: true, passed: true, score: es.score };
       state.money += es.exam.rewardMoney;
       state.rep += es.exam.rewardRep;
       sound.play('fanfare');
-      showToast(`🎉 Đậu giấy phép "${es.exam.title}" (${es.score}/10)! +¥${es.exam.rewardMoney} & +${es.exam.rewardRep} Uy tín!`);
+      showToast(`🎉 Chúc mừng! Đúng ${es.score}/10 câu · Cấp phép "${es.exam.title}" (+${es.exam.rewardRep} Uy tín & +¥${es.exam.rewardMoney})!`);
       persistState();
       updateHud();
     } else {
       sound.play('wrong');
-      showToast(`Bạn đúng ${es.score}/10 câu (cần ≥7/10 để cấp phép). Ôn lại Sổ từ rồi thi tiếp nhé!`);
+      showToast(`Mới đúng ${es.score}/10 câu (cần đúng 7 câu). Ôn lại rồi thi lại miễn phí nhé!`);
     }
-    $('licExamArena').classList.add('hidden');
-    $('licOverview').classList.remove('hidden');
+    $('licExamModal').classList.add('hidden');
     renderLicenceView();
     return;
   }
 
-  const item = es.questions[es.idx];
-  const distractors = shuffle(ITEMS.filter((i) => i.id !== item.id)).slice(0, 3);
-  const opts = shuffle([item, ...distractors]);
+  const q = es.questions[es.idx];
+  es.locked = false;
 
-  $('examProgress').textContent = `Câu ${es.idx + 1}/10 · Đúng ${es.score}`;
-  $('examIcon').innerHTML = renderItemIcon(item.id, 44);
-  $('examPrompt').textContent = item.hz;
-  $('examSub').textContent = `${item.py} — Chọn nghĩa tiếng Việt đúng`;
-  sound.speak(item.hz);
+  $('examProgress').textContent = `Câu ${es.idx + 1}/10 · cần đúng 7 câu`;
+  $('examScore').textContent = `Đúng ${es.score}`;
+  $('examBarFill').style.width = `${Math.round((es.idx / 10) * 100)}%`;
 
-  $('examChoices').innerHTML = opts
-    .map((o) => `<button type="button" class="quiz-opt" data-eid="${o.id}" style="font-weight:800;">${o.vi}</button>`)
-    .join('');
+  const mainEl = $('examPrompt');
+  const subEl = $('examSub');
+  const spkEl = $('btnExamSpeak');
+
+  if (q.mode === 'vi2zh') {
+    mainEl.classList.remove('zh');
+    mainEl.textContent = q.correct.vi;
+    subEl.textContent = 'Chọn câu tiếng Trung đúng nghĩa';
+    spkEl.onclick = () => sound.speak(q.correct.hz);
+    $('examChoices').innerHTML = q.options
+      .map(
+        (opt, i) => `<button type="button" class="lic-exam-opt zh" data-eidx="${i}" style="font-size:16px;">${opt.hz}</button>`
+      )
+      .join('');
+  } else if (q.mode === 'listen') {
+    mainEl.classList.remove('zh');
+    mainEl.textContent = '🔊 Nghe câu này';
+    subEl.textContent = 'Chỉ nghe thôi! Bấm loa nghe lại';
+    spkEl.onclick = () => sound.speak(q.correct.hz);
+    sound.speak(q.correct.hz);
+    $('examChoices').innerHTML = q.options
+      .map(
+        (opt, i) => `<button type="button" class="lic-exam-opt" data-eidx="${i}">${opt.vi}</button>`
+      )
+      .join('');
+  } else if (q.mode === 'zh2vi') {
+    mainEl.classList.add('zh');
+    mainEl.textContent = q.correct.hz;
+    subEl.textContent = q.correct.py;
+    spkEl.onclick = () => sound.speak(q.correct.hz);
+    sound.speak(q.correct.hz);
+    $('examChoices').innerHTML = q.options
+      .map(
+        (opt, i) => `<button type="button" class="lic-exam-opt" data-eidx="${i}">${opt.vi}</button>`
+      )
+      .join('');
+  } else {
+    // 'zh_nopy': Chinese sentence WITHOUT pinyin (tests reading Hanzi + prices!)
+    mainEl.classList.add('zh');
+    mainEl.textContent = q.correct.hz;
+    subEl.textContent = 'Đọc chữ Hán (ẩn Pinyin) rồi chọn nghĩa đúng';
+    spkEl.onclick = () => sound.speak(q.correct.hz);
+    sound.speak(q.correct.hz);
+    $('examChoices').innerHTML = q.options
+      .map(
+        (opt, i) => `<button type="button" class="lic-exam-opt" data-eidx="${i}">${opt.vi}</button>`
+      )
+      .join('');
+  }
 
   $('examChoices')
-    .querySelectorAll('[data-eid]')
+    .querySelectorAll('[data-eidx]')
     .forEach((btn) => {
       btn.onclick = () => {
-        const correct = btn.dataset.eid === item.id;
-        if (correct) {
+        if (es.locked) return;
+        es.locked = true;
+        const picked = q.options[Number(btn.dataset.eidx)];
+        const allBtns = [...$('examChoices').querySelectorAll('[data-eidx]')];
+        allBtns.forEach((b) => (b.disabled = true));
+
+        // On listening questions, reveal the hidden Chinese sentence + pinyin immediately during feedback!
+        if (q.mode === 'listen') {
+          mainEl.classList.add('zh');
+          mainEl.textContent = q.correct.hz;
+          subEl.textContent = q.correct.py;
+        }
+
+        if (picked.correct) {
           es.score++;
+          $('examScore').textContent = `Đúng ${es.score}`;
           btn.classList.add('right');
           sound.play('correct');
+          if (q.mode === 'vi2zh') sound.speak(q.correct.hz);
         } else {
           btn.classList.add('wrong', 'shake');
+          const rightIdx = q.options.findIndex((o) => o.correct);
+          if (rightIdx >= 0 && allBtns[rightIdx]) allBtns[rightIdx].classList.add('right');
           sound.play('wrong');
         }
-        $('examChoices').querySelectorAll('button').forEach((x) => (x.disabled = true));
+
+        $('examBarFill').style.width = `${Math.round(((es.idx + 1) / 10) * 100)}%`;
+
         setTimeout(() => {
           es.idx++;
           renderExamQuestion();
-        }, 550);
+        }, picked.correct ? 680 : 1050);
       };
     });
 }

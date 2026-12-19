@@ -256,19 +256,22 @@ export const CUSTOMERS = [
 ];
 
 export const ORDER_TEMPLATES = [
-  { hz: (qtyHz, mw, itemHz) => `我要${qtyHz}${mw}${itemHz}。`, py: (qtyPy, mwPy, itemPy) => `Wǒ yào ${qtyPy} ${mwPy} ${itemPy}.`, vi: (qty, itemVi) => `Tôi muốn ${qty} ${itemVi}.` },
-  { hz: (qtyHz, mw, itemHz) => `给我${qtyHz}${mw}${itemHz}。`, py: (qtyPy, mwPy, itemPy) => `Gěi wǒ ${qtyPy} ${mwPy} ${itemPy}.`, vi: (qty, itemVi) => `Cho tôi ${qty} ${itemVi}.` },
-  { hz: (qtyHz, mw, itemHz) => `老板，买${qtyHz}${mw}${itemHz}！`, py: (qtyPy, mwPy, itemPy) => `Lǎobǎn, mǎi ${qtyPy} ${mwPy} ${itemPy}!`, vi: (qty, itemVi) => `Chủ tiệm ơi, mua ${qty} ${itemVi}!` },
-  { hz: (qtyHz, mw, itemHz) => `请拿${qtyHz}${mw}${itemHz}。`, py: (qtyPy, mwPy, itemPy) => `Qǐng ná ${qtyPy} ${mwPy} ${itemPy}.`, vi: (qty, itemVi) => `Làm ơn lấy ${qty} ${itemVi}.` },
+  { minDay: 1, hz: (qtyHz, mw, itemHz) => `我要${qtyHz}${mw}${itemHz}。`, py: (qtyPy, mwPy, itemPy) => `Wǒ yào ${qtyPy} ${mwPy} ${itemPy}.`, vi: (qty, itemVi) => `Tôi muốn ${qty} ${itemVi}.` },
+  { minDay: 1, hz: (qtyHz, mw, itemHz) => `给我${qtyHz}${mw}${itemHz}。`, py: (qtyPy, mwPy, itemPy) => `Gěi wǒ ${qtyPy} ${mwPy} ${itemPy}.`, vi: (qty, itemVi) => `Cho tôi ${qty} ${itemVi}.` },
+  { minDay: 2, hz: (qtyHz, mw, itemHz) => `我想买${qtyHz}${mw}${itemHz}。`, py: (qtyPy, mwPy, itemPy) => `Wǒ xiǎng mǎi ${qtyPy} ${mwPy} ${itemPy}.`, vi: (qty, itemVi) => `Tôi muốn mua ${qty} ${itemVi}.` },
+  { minDay: 2, hz: (qtyHz, mw, itemHz) => `我买${qtyHz}${mw}${itemHz}。`, py: (qtyPy, mwPy, itemPy) => `Wǒ mǎi ${qtyPy} ${mwPy} ${itemPy}.`, vi: (qty, itemVi) => `Tôi mua ${qty} ${itemVi}.` },
+  { minDay: 3, hz: (qtyHz, mw, itemHz) => `老板，来${qtyHz}${mw}${itemHz}！`, py: (qtyPy, mwPy, itemPy) => `Lǎobǎn, lái ${qtyPy} ${mwPy} ${itemPy}!`, vi: (qty, itemVi) => `Chủ tiệm ơi, cho ${qty} ${itemVi}!` },
+  { minDay: 3, hz: (qtyHz, mw, itemHz) => `有${itemHz}吗？我要${qtyHz}${mw}。`, py: (qtyPy, mwPy, itemPy) => `Yǒu ${itemPy} ma? Wǒ yào ${qtyPy} ${mwPy}.`, vi: (qty, itemVi) => `Có ${itemVi} không? Tôi muốn ${qty} cái.` },
+  { minDay: 5, hz: (qtyHz, mw, itemHz) => `请给我${qtyHz}${mw}${itemHz}。`, py: (qtyPy, mwPy, itemPy) => `Qǐng gěi wǒ ${qtyPy} ${mwPy} ${itemPy}.`, vi: (qty, itemVi) => `Làm ơn đưa tôi ${qty} ${itemVi}.` },
 ];
 
 export const LICENSE_EXAMS = [
-  { id: 'lic1', title: 'Trái cây & đồ uống (HSK 1)', unlockDay: 2, cats: ['fruit', 'drink'], rewardMoney: 80, rewardRep: 60 },
-  { id: 'lic2', title: 'Rau củ & ăn vặt (HSK 1–2)', unlockDay: 3, cats: ['veg', 'snack'], rewardMoney: 110, rewardRep: 85 },
-  { id: 'lic3', title: 'Gia vị & đồ khô (HSK 2)', unlockDay: 4, cats: ['spice', 'dry'], rewardMoney: 140, rewardRep: 110 },
-  { id: 'lic4', title: 'Đồ dùng gia đình (HSK 2–3)', unlockDay: 5, cats: ['daily'], rewardMoney: 170, rewardRep: 130 },
-  { id: 'lic5', title: 'Văn phòng phẩm (HSK 3)', unlockDay: 6, cats: ['stat'], rewardMoney: 200, rewardRep: 160 },
-  { id: 'lic6', title: 'Tổng hợp Phố Tàu (HSK 3–4)', unlockDay: 8, cats: ['fruit', 'drink', 'veg', 'snack', 'spice', 'dry', 'daily', 'stat'], rewardMoney: 320, rewardRep: 240 },
+  { id: 'lic1', title: 'Trái cây & rau', unlockDay: 3, fee: 20, cats: ['fruit', 'veg'], rewardMoney: 60, rewardRep: 20 },
+  { id: 'lic2', title: 'Rau, đồ uống & ăn vặt', unlockDay: 4, fee: 20, cats: ['veg', 'drink', 'snack'], rewardMoney: 80, rewardRep: 20 },
+  { id: 'lic3', title: 'Ăn vặt & gia vị', unlockDay: 5, fee: 30, cats: ['snack', 'spice'], rewardMoney: 100, rewardRep: 20 },
+  { id: 'lic4', title: 'Gia vị & đồ khô', unlockDay: 6, fee: 30, cats: ['spice', 'dry'], rewardMoney: 120, rewardRep: 20 },
+  { id: 'lic5', title: 'Đồ dùng & VPP', unlockDay: 7, fee: 30, cats: ['daily', 'stat'], rewardMoney: 150, rewardRep: 20 },
+  { id: 'lic6', title: 'Tổng hợp Phố Tàu (HSK 3–4)', unlockDay: 8, fee: 30, cats: ['fruit', 'drink', 'veg', 'snack', 'spice', 'dry', 'daily', 'stat'], rewardMoney: 300, rewardRep: 50 },
 ];
 
 // ---------- Stage 2: Pet Shop (宠物店) ----------
