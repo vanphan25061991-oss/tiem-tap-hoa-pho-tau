@@ -1306,6 +1306,15 @@ function openShop() {
   $('orderHintBar').classList.remove('hidden');
   $('shopCustomers').innerHTML = '';
   $('regScreen').textContent = '¥ ----';
+  $('shopCounter').classList.remove('pay-ready');
+  $('shopCounter').onclick = () => {
+    if (!shopSession || shopSession.closed) return;
+    const waitingPay = shopSession.slots.find((o) => o && o.state === 'at_counter');
+    if (waitingPay && $('checkoutOverlay').classList.contains('hidden')) {
+      sound.play('click');
+      openCheckoutMiniGame(waitingPay);
+    }
+  };
 
   const baseQuota = Math.min(14, 8 + state.day * 2);
   const quota = baseQuota + (hasRobotBuff('vipTraffic') ? 3 : 0);
@@ -1343,7 +1352,7 @@ function openShop() {
     if (!shopSession || shopSession.closed) return;
     if (!$('checkoutOverlay').classList.contains('hidden')) return;
     shopSession.slots.forEach((o, idx) => {
-      if (!o || !o.arrived || !o.el || o.el.classList.contains('leaving')) return;
+      if (!o || !o.arrived || !o.el || o.el.classList.contains('leaving') || o.state === 'at_counter') return;
       if (shopSession.activeSlot === idx) return; // stay still while player is serving this customer
       const z = SHOP_SLOT_ZONES[idx];
       o.patrolDir = o.patrolDir ? -o.patrolDir : 1;
@@ -1383,7 +1392,8 @@ function renderShelves() {
     const item = ITEM_MAP[id];
     const qty = state.inventory[id] || 0;
     return `
-      <button type="button" class="shelf-item ${qty <= 0 ? 'empty' : ''}" data-sid="${id}" title="${item.hz} (${item.py}) - ${item.vi}">
+      <button type="button" class="shelf-item ${qty <= 0 ? 'empty' : ''}" data-sid="${id}" title="${item.hz} (${item.py}) · ¥${item.price}">
+        <span class="shelf-price">¥${item.price}</span>
         <span class="shelf-qty">${qty}</span>
         <div>${renderItemIcon(id, compact ? 24 : 28)}</div>
         <span class="shelf-label zh">${item.hz}</span>
@@ -1449,6 +1459,8 @@ function buildCustomerOrder(excludeCustIds = []) {
     vi: tpl.vi(qty, item.vi),
     totalPrice: qty * item.price,
     totalCost: qty * item.cost,
+    hearts: 2,
+    state: 'browsing', // 'browsing' | 'at_counter' | 'leaving'
     arrived: false,
     el: null,
   };
@@ -1471,17 +1483,17 @@ function spawnCustomerIntoSlot(slotIdx) {
   actor.className = 'cust-actor walking';
   actor.style.left = '-48px';
   actor.dataset.slot = String(slotIdx);
+  // Neutral speech bubble ONLY (no item icon spoiler — player listens/reads Chinese to remember!)
   actor.innerHTML = `
-    <div class="cust-buy-badge hidden" title="Bấm vào khách để nghe gọi món">
-      <span>🛒</span>
-      ${renderItemIcon(order.itemId, 18)}
-      <span>💬</span>
-    </div>
+    <div class="cust-buy-badge hidden" title="Bấm vào khách để nghe gọi món">💬 Gọi món</div>
     <div class="cust-nameplate zh">${order.cust.regular ? '❤ ' : ''}${order.cust.name}</div>
     <div class="cust-sprite">${renderCustomer(order.cust, { size: 68 })}</div>`;
   actor.onclick = () => {
-    if (order.arrived && shopSession && !shopSession.closed && $('checkoutOverlay').classList.contains('hidden')) {
-      sound.play('click');
+    if (!order.arrived || !shopSession || shopSession.closed || !$('checkoutOverlay').classList.contains('hidden')) return;
+    sound.play('click');
+    if (order.state === 'at_counter') {
+      openCheckoutMiniGame(order);
+    } else if (order.state === 'browsing') {
       selectCustomerSlot(slotIdx, true);
     }
   };
@@ -1528,6 +1540,7 @@ function selectCustomerSlot(slotIdx, speakNow = false) {
 
   const lvlObj = LEVELS.find((l) => l.id === state.level) || LEVELS[0];
   $('orderCustName').textContent = `${order.cust.regular ? '❤ Khách quen · ' : ''}${order.cust.name} (${order.cust.vi})`;
+  $('orderHearts').textContent = '❤️'.repeat(order.hearts) + '🤍'.repeat(2 - order.hearts);
   $('orderHz').textContent = order.hz;
   $('orderPy').textContent = order.py;
   $('orderPy').classList.toggle('hidden', !lvlObj.showPinyin);
@@ -1550,16 +1563,10 @@ function walkCustomerOut(order, boughtItem) {
   if (boughtItem) {
     const sprite = actor.querySelector('.cust-sprite');
     if (sprite) sprite.innerHTML = renderCustomer(order.cust, { size: 68, carrying: order.itemId });
-    const toCounterMs = shopSpeed === 2 ? 480 : 820;
-    actor.style.transitionDuration = `${toCounterMs}ms`;
-    actor.style.left = '612px';
-
-    setTimeout(() => {
-      const exitMs = shopSpeed === 2 ? 750 : 1300;
-      actor.style.transitionDuration = `${exitMs}ms`;
-      actor.style.left = '-64px';
-      setTimeout(() => actor.remove(), exitMs + 60);
-    }, toCounterMs + 280);
+    const exitMs = shopSpeed === 2 ? 750 : 1250;
+    actor.style.transitionDuration = `${exitMs}ms`;
+    actor.style.left = '-64px';
+    setTimeout(() => actor.remove(), exitMs + 60);
   } else {
     const exitMs = shopSpeed === 2 ? 550 : 950;
     actor.style.transitionDuration = `${exitMs}ms`;
@@ -1670,14 +1677,75 @@ function triggerThiefEvent(refillSlotIdx = 0) {
   };
 }
 
+function updateCounterReadyUI() {
+  if (!shopSession) return;
+  const waiting = shopSession.slots.find((o) => o && o.state === 'at_counter');
+  $('shopCounter').classList.toggle('pay-ready', !!waiting);
+  $('regScreen').textContent = waiting ? `¥ ${waiting.totalPrice}` : '¥ ----';
+}
+
+function sendCustomerToCounter(ord) {
+  ord.state = 'at_counter';
+  ord.arrived = false;
+  shopSession.activeSlot = -1;
+  shopSession.activeCust = null;
+  $('orderCard').classList.add('hidden');
+  $('orderHintBar').textContent = 'Khách đã qua quầy thu ngân! Bấm vào khách (💰 Tính tiền!) hoặc máy tính tiền để đọc giá.';
+  $('orderHintBar').classList.remove('hidden');
+
+  const actor = ord.el;
+  if (actor) {
+    actor.classList.remove('active');
+    actor.classList.add('walking');
+    const badge = actor.querySelector('.cust-buy-badge');
+    if (badge) {
+      badge.classList.add('pay-ready');
+      badge.textContent = '💰 Tính tiền!';
+    }
+    const sprite = actor.querySelector('.cust-sprite');
+    if (sprite) sprite.innerHTML = renderCustomer(ord.cust, { size: 68, carrying: ord.itemId });
+
+    // Stagger counter queue slightly if multiple customers wait at counter
+    const atCounterCount = shopSession.slots.filter((o) => o && o.state === 'at_counter').length;
+    const counterX = 608 - (atCounterCount - 1) * 34;
+    const walkMs = shopSpeed === 2 ? 480 : 820;
+    actor.style.transitionDuration = `${walkMs}ms`;
+    actor.style.left = `${counterX}px`;
+    const arriveT = setTimeout(() => {
+      if (!shopSession || shopSession.closed) return;
+      ord.arrived = true;
+      actor.classList.remove('walking');
+      updateCounterReadyUI();
+    }, walkMs + 30);
+    shopSession.timers.push(arriveT);
+  }
+  updateCounterReadyUI();
+}
+
 function onShelfClick(itemId) {
   if (!shopSession || !shopSession.activeCust) return;
   const ord = shopSession.activeCust;
+  if (ord.state !== 'browsing') return;
 
   if (itemId !== ord.itemId) {
     sound.play('wrong');
+    ord.hearts = Math.max(0, (ord.hearts ?? 2) - 1);
+    $('orderHearts').textContent = '❤️'.repeat(ord.hearts) + '🤍'.repeat(2 - ord.hearts);
     const clicked = ITEM_MAP[itemId];
-    showToast(`Không phải món này (${clicked.hz} · ${clicked.vi}). Nghe lại câu khách gọi nhé!`);
+
+    if (ord.hearts <= 0) {
+      // Customer loses patience after 2 wrong items and leaves!
+      shopSession.lost++;
+      state.stars = Math.max(1.0, +(state.stars - 0.12).toFixed(2));
+      sound.speak('不是这个。');
+      updateHud();
+      updateShopClock();
+      showToast(`Khách bỏ đi vì đưa nhầm món 2 lần! (${clicked.hz} ≠ món khách gọi)`);
+      advanceAfterCustomer(ord.slotIdx, false);
+      return;
+    }
+
+    showToast(`Nhầm món (${clicked.hz} · ${clicked.vi})! Còn 1 lần thử — nghe kỹ lại nhé.`);
     $('orderCard').classList.add('shake');
     setTimeout(() => $('orderCard').classList.remove('shake'), 380);
     return;
@@ -1690,25 +1758,36 @@ function onShelfClick(itemId) {
     return;
   }
 
-  // Correct shelf item! Deduct stock and launch Checkout Number-Reading Mini-Game
+  // Correct shelf item! Deduct stock and send customer to queue at the checkout counter!
   state.inventory[itemId] = stock - ord.qty;
   state.soldCounts[itemId] = (state.soldCounts[itemId] || 0) + ord.qty;
   learnWord(itemId, ord.cust.regular);
   renderShelves();
   sound.play('coin');
-  openCheckoutMiniGame(ord);
+  sendCustomerToCounter(ord);
 }
 
 function openCheckoutMiniGame(ord) {
+  if (!ord || ord.state !== 'at_counter') return;
   $('orderCard').classList.add('hidden');
   $('orderHintBar').classList.add('hidden');
   $('checkoutOverlay').classList.remove('hidden');
-  $('checkoutPrice').textContent = `¥${ord.totalPrice}`;
-  $('regScreen').textContent = `¥ ${ord.totalPrice}`;
 
-  const options = generatePriceOptions(ord.totalPrice);
+  // Strict exact price calculation: qty × retail price
+  const exactTotal = ord.qty * ord.item.price;
+  ord.totalPrice = exactTotal;
+  $('checkoutPrice').textContent = `¥${exactTotal}`;
+  $('regScreen').textContent = `¥ ${exactTotal}`;
+  $('checkoutBreakdown').textContent = `${ord.qty} × ${ord.item.hz} (${ord.item.vi} · ¥${ord.item.price}) = ¥${exactTotal}`;
+
+  let payHearts = 2;
+  const updatePayHearts = () => {
+    $('checkoutHearts').textContent = `Chọn đúng cách đọc tiếng Trung (sai 2 lần khách bỏ đi · ${'❤️'.repeat(payHearts)}${'🤍'.repeat(2 - payHearts)})`;
+  };
+  updatePayHearts();
+
+  const options = generatePriceOptions(exactTotal);
   const correctOpt = options.find((o) => o.correct);
-  // Prefetch the correct Chinese price audio immediately so clicking plays it INSTANTLY!
   if (correctOpt) sound.prefetch(correctOpt.hz);
 
   const choicesEl = $('checkoutChoices');
@@ -1746,34 +1825,40 @@ function openCheckoutMiniGame(ord) {
 
     let tip = !shopSession.hintUsed && fastBonus ? 3 + Math.floor(Math.random() * 4) : 0;
     if (tip > 0 && hasPetBuff('tipBoost')) tip = Math.ceil(tip * 1.25);
-    let rev = ord.totalPrice;
-    if (hasRobotBuff('vipTraffic')) rev = Math.ceil(rev * 1.35);
+    const rev = exactTotal;
+    const robotBonus = hasRobotBuff('vipTraffic') ? Math.ceil(exactTotal * 0.25) : 0;
     let repEarned = tip > 0 ? 12 : 8;
     if (hasPetBuff('repBoost')) repEarned = Math.ceil(repEarned * 1.25);
 
     shopSession.served++;
     shopSession.revenue += rev;
-    shopSession.tips += tip;
+    shopSession.tips += tip + robotBonus;
     shopSession.cogs += ord.totalCost;
     shopSession.repGain += repEarned;
     shopSession.minute += Math.round(520 / shopSession.quota);
 
-    state.money += rev + tip;
+    state.money += rev + tip + robotBonus;
     state.rep += repEarned;
     state.stars = Math.min(5.0, +(state.stars + (tip > 0 ? 0.08 : 0.03)).toFixed(2));
     updateHud();
     updateShopClock();
 
-    showToast(tip > 0 ? `Chuẩn xác! +¥${rev} & tip +¥${tip}!` : `Đã bán +¥${rev}!`);
+    showToast(
+      tip > 0
+        ? `Chuẩn xác! +¥${rev} & tip +¥${tip}${robotBonus ? ` (+¥${robotBonus} Robot)` : ''}!`
+        : `Đã thu +¥${rev}!`
+    );
 
     setTimeout(() => {
       $('checkoutOverlay').classList.add('hidden');
       advanceAfterCustomer(ord.slotIdx, true);
+      updateCounterReadyUI();
     }, 950);
   };
 
   choicesEl.querySelectorAll('[data-pidx]').forEach((btn) => {
     btn.onclick = () => {
+      if (finished) return;
       const opt = options[Number(btn.dataset.pidx)];
       if (opt.correct) {
         btn.classList.add('right');
@@ -1785,8 +1870,29 @@ function openCheckoutMiniGame(ord) {
       } else {
         btn.classList.add('wrong', 'shake');
         btn.disabled = true;
-        shopSession.hintUsed = true; // wrong read forfeits tip
+        shopSession.hintUsed = true;
+        payHearts = Math.max(0, payHearts - 1);
+        updatePayHearts();
         sound.play('wrong');
+
+        if (payHearts <= 0) {
+          // 2 wrong price readings -> customer walks out and item returns to shelf!
+          finished = true;
+          clearInterval(checkoutTimer);
+          state.inventory[ord.itemId] = (state.inventory[ord.itemId] || 0) + ord.qty;
+          renderShelves();
+          shopSession.lost++;
+          state.stars = Math.max(1.0, +(state.stars - 0.15).toFixed(2));
+          sound.speak('算错了。');
+          updateHud();
+          updateShopClock();
+          showToast('Đọc sai giá 2 lần! Khách trả lại hàng và bỏ đi...');
+          setTimeout(() => {
+            $('checkoutOverlay').classList.add('hidden');
+            advanceAfterCustomer(ord.slotIdx, false);
+            updateCounterReadyUI();
+          }, 750);
+        }
       }
     };
   });
@@ -2151,7 +2257,7 @@ function renderVocabModal() {
             const lvl = rec.level;
             const stale = state.day - (rec.lastDay || state.day) >= 2 && lvl < 3;
             return `
-              <button type="button" class="vocab-card" data-vspeak="${it.hz}">
+              <button type="button" class="vocab-card" data-vspeak="${it.hz}" title="Bấm để nghe phát âm ${it.hz}">
                 ${stale ? '<span class="forget-dot" title="Lâu chưa gặp lại, dễ quên"></span>' : ''}
                 <div class="srs-dots">
                   <span class="srs-dot ${lvl >= 1 ? (lvl === 1 ? 'seen' : 'on') : ''}"></span>
@@ -2159,7 +2265,10 @@ function renderVocabModal() {
                   <span class="srs-dot ${lvl >= 3 ? 'on' : ''}"></span>
                 </div>
                 <div>${renderItemIcon(id, 30)}</div>
-                <div class="zh" style="font-size:15px;font-weight:900;">${it.hz}</div>
+                <div class="zh" style="font-size:15px;font-weight:900;display:flex;align-items:center;justify-content:center;gap:4px;">
+                  <span>${it.hz}</span>
+                  <span style="font-size:12px;background:var(--mintl);border:1.5px solid var(--ink);border-radius:6px;padding:0 3px;">🔊</span>
+                </div>
                 <div style="font-size:11px;color:#1F835F;font-weight:700;">${it.py} · <span class="zh">${it.mw}</span></div>
                 <div style="font-size:11px;color:var(--muted);">${it.vi}</div>
               </button>`;
