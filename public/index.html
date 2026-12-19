@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800;900&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=8" />
+  <link rel="stylesheet" href="/css/style.css?v=9" />
 </head>
 <body>
   <canvas id="snowCanvas"></canvas>
@@ -244,8 +244,8 @@
             <div class="shelf-slots" id="shelfCold"></div>
           </div>
 
-          <!-- Checkout Counter -->
-          <div class="shop-counter">
+          <!-- Checkout Counter (clickable when customer is waiting to pay!) -->
+          <div class="shop-counter" id="shopCounter" title="Quầy thu ngân — bấm khi có khách chờ tính tiền">
             <div class="counter-keeper" id="shopKeeper"></div>
             <div class="counter-register">
               <div class="reg-screen" id="regScreen">¥ ----</div>
@@ -274,7 +274,10 @@
           <!-- Active Customer Order Card -->
           <div class="panel cust-order-card hidden" id="orderCard">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-              <strong id="orderCustName" style="color:#1F835F;font-size:12px;">老陈</strong>
+              <div>
+                <strong id="orderCustName" style="color:#1F835F;font-size:12px;">老陈</strong>
+                <span id="orderHearts" style="margin-left:6px;font-size:11px;" title="Độ kiên nhẫn của khách (sai 2 lần khách bỏ đi)">❤️❤️</span>
+              </div>
               <button type="button" class="speak-btn" id="btnSpeakOrder" title="Nghe lại câu gọi món">🔊</button>
             </div>
             <div class="order-hz zh" id="orderHz">我要一个西瓜。</div>
@@ -299,7 +302,8 @@
                   <strong style="font-size:15px;">Khách hỏi <span class="zh">多少钱？</span></strong>
                   <button type="button" class="speak-btn" id="btnCheckoutSpeak" title="Nghe lại câu hỏi giá">🔊</button>
                 </div>
-                <div style="font-size:12px;color:var(--muted);margin-top:2px;">Chọn nhanh cách đọc tiếng Trung đúng để nghe đọc giá &amp; nhận tip!</div>
+                <div id="checkoutBreakdown" style="font-size:12px;font-weight:800;color:#1F835F;margin-top:2px;">2 × 苹果 (¥6) = ¥12</div>
+                <div id="checkoutHearts" style="font-size:11px;color:var(--muted);margin-top:1px;">Chọn đúng cách đọc tiếng Trung (sai 2 lần khách bỏ đi · ❤️❤️)</div>
               </div>
             </div>
             <div class="timer-bar"><div class="timer-fill" id="checkoutTimerFill" style="width:100%;"></div></div>
@@ -649,7 +653,7 @@
     <span style="font-size:13px;opacity:0.8;">Tiệm Tạp Hoá Phố Tàu hiển thị đẹp nhất ở chế độ nằm ngang.</span>
   </div>
 
-  <script type="module" src="/js/game.js?v=8"></script>
+  <script type="module" src="/js/game.js?v=9"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
