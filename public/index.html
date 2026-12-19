@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800;900&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/style.css?v=6" />
 </head>
 <body>
   <canvas id="snowCanvas"></canvas>
@@ -116,6 +116,7 @@
           <div class="street-world" id="streetWorld">
             <div class="street-road"></div>
             <div id="streetBuildings"></div>
+            <div id="streetNpcs"></div>
             <div class="street-cat" id="streetCat" title="Chạm vào Nguyên Bảo"></div>
             <div class="street-player" id="streetPlayer"></div>
           </div>
@@ -642,7 +643,7 @@
     <span style="font-size:13px;opacity:0.8;">Tiệm Tạp Hoá Phố Tàu hiển thị đẹp nhất ở chế độ nằm ngang.</span>
   </div>
 
-  <script type="module" src="/js/game.js"></script>
+  <script type="module" src="/js/game.js?v=6"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
