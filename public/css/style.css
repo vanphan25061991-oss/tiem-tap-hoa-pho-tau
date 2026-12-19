@@ -1408,6 +1408,23 @@ html, body {
   justify-content: center;
 }
 
+.shelf-price {
+  position: absolute;
+  top: -3px;
+  left: 2px;
+  padding: 0 4px;
+  height: 16px;
+  border-radius: 6px;
+  background: #FCE29C;
+  border: 1.6px solid var(--ink);
+  font-size: 9px;
+  font-weight: 900;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .shelf-label {
   display: inline-block;
   margin-top: -4px;
@@ -1566,10 +1583,19 @@ html, body {
   animation: btnPulse 1.5s ease-in-out infinite;
 }
 
-.cust-actor.active .cust-buy-badge {
-  background: #FCE19C;
+.cust-buy-badge.pay-ready {
+  background: #228B67;
+  color: #FFFDF8;
   border-color: var(--ink);
-  animation: none;
+  box-shadow: 0 3px 0 #155E45;
+}
+
+.shop-counter.pay-ready {
+  cursor: pointer;
+}
+
+.shop-counter.pay-ready .counter-register {
+  box-shadow: 0 0 0 3px var(--gold), 0 0 12px rgba(242, 193, 78, 0.7);
 }
 
 .cust-actor.leaving {
