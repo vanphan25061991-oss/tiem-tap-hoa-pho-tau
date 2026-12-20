@@ -263,6 +263,7 @@ export const ORDER_TEMPLATES = [
   { minDay: 3, hz: (qtyHz, mw, itemHz) => `老板，来${qtyHz}${mw}${itemHz}！`, py: (qtyPy, mwPy, itemPy) => `Lǎobǎn, lái ${qtyPy} ${mwPy} ${itemPy}!`, vi: (qty, itemVi) => `Chủ tiệm ơi, cho ${qty} ${itemVi}!` },
   { minDay: 3, hz: (qtyHz, mw, itemHz) => `有${itemHz}吗？我要${qtyHz}${mw}。`, py: (qtyPy, mwPy, itemPy) => `Yǒu ${itemPy} ma? Wǒ yào ${qtyPy} ${mwPy}.`, vi: (qty, itemVi) => `Có ${itemVi} không? Tôi muốn ${qty} cái.` },
   { minDay: 5, hz: (qtyHz, mw, itemHz) => `请给我${qtyHz}${mw}${itemHz}。`, py: (qtyPy, mwPy, itemPy) => `Qǐng gěi wǒ ${qtyPy} ${mwPy} ${itemPy}.`, vi: (qty, itemVi) => `Làm ơn đưa tôi ${qty} ${itemVi}.` },
+  { minDay: 8, hz: (qtyHz, mw, itemHz) => `${itemHz}，${qtyHz}${mw}，谢谢！`, py: (qtyPy, mwPy, itemPy) => `${itemPy}, ${qtyPy} ${mwPy}, xièxie!`, vi: (qty, itemVi) => `${itemVi}, ${qty} cái, cảm ơn!` },
 ];
 
 export const LICENSE_EXAMS = [

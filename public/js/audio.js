@@ -6,10 +6,13 @@ class SoundEngine {
     this.bgmTimer = null;
     this.bgmNoteIdx = 0;
     this.muted = false;
-    this.ttsBackendDown = false;
     this.bufferCache = new Map(); // cacheKey -> AudioBuffer
+    this.rawCache = new Map(); // cacheKey -> ArrayBuffer (when prefetched before AudioContext exists)
+    this.inFlight = new Map(); // cacheKey -> Promise<ArrayBuffer | null>
+    this.prefetchQueue = [];
+    this.prefetchActive = 0;
     this.activeSource = null;
-    this.activeFetchCtrl = null;
+    this._speakSeq = 0;
     this._currentUtterance = null;
     this._speakTimer = null;
     this.settings = {
@@ -88,10 +91,7 @@ class SoundEngine {
   }
 
   _stopActiveTts() {
-    if (this.activeFetchCtrl) {
-      try { this.activeFetchCtrl.abort(); } catch {}
-      this.activeFetchCtrl = null;
-    }
+    this._speakSeq++;
     if (this.activeSource) {
       try { this.activeSource.stop(); } catch {}
       this.activeSource = null;
@@ -213,37 +213,113 @@ class SoundEngine {
     }
   }
 
-  // Silently prefetch Chinese TTS AudioBuffer so playback is instant (<10ms)
-  async prefetch(zhText) {
-    if (!zhText || this.ttsBackendDown) return;
-    const rate = this.settings.ttsRate || 0.95;
+  // Shared deduplicated fetch: prefetch() and speak() for the SAME text share ONE request!
+  // Never permanently disables TTS on a single transient error; retries once automatically.
+  _fetchAudioBytes(zhText, rate, retries = 1) {
     const key = `${rate}:${zhText}`;
-    if (this.bufferCache.has(key)) return;
-    const ctx = this.ctx;
-    if (!ctx) return;
-    try {
+    if (this.rawCache.has(key)) return Promise.resolve(this.rawCache.get(key));
+    if (this.inFlight.has(key)) return this.inFlight.get(key);
+
+    const job = (async () => {
       const url = `/api/tts?text=${encodeURIComponent(zhText)}&rate=${encodeURIComponent(rate)}`;
-      const res = await fetch(url);
-      if (!res.ok) return;
-      const ab = await res.arrayBuffer();
-      if (ab.byteLength < 1000) return;
-      const decoded = await ctx.decodeAudioData(ab.slice(0));
-      if (this.bufferCache.size > 60) {
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 11000);
+          const res = await fetch(url, { signal: ctrl.signal });
+          clearTimeout(timer);
+          if (res.ok && res.headers.get('content-type')?.startsWith('audio/')) {
+            const ab = await res.arrayBuffer();
+            if (ab.byteLength >= 256) {
+              if (this.rawCache.size > 90) {
+                const firstKey = this.rawCache.keys().next().value;
+                this.rawCache.delete(firstKey);
+              }
+              this.rawCache.set(key, ab);
+              return ab;
+            }
+          }
+        } catch {
+          // Transient timeout or network blip -> retry once
+        }
+        if (attempt < retries) {
+          await new Promise((r) => setTimeout(r, 260));
+        }
+      }
+      return null;
+    })().finally(() => {
+      this.inFlight.delete(key);
+    });
+
+    this.inFlight.set(key, job);
+    return job;
+  }
+
+  async _getDecodedBuffer(zhText, rate, ctx) {
+    const key = `${rate}:${zhText}`;
+    if (this.bufferCache.has(key)) return this.bufferCache.get(key);
+
+    const raw = await this._fetchAudioBytes(zhText, rate, 1);
+    if (!raw || !ctx) return null;
+
+    try {
+      const decoded = await ctx.decodeAudioData(raw.slice(0));
+      if (this.bufferCache.size > 90) {
         const firstKey = this.bufferCache.keys().next().value;
         this.bufferCache.delete(firstKey);
       }
       this.bufferCache.set(key, decoded);
+      return decoded;
     } catch {
-      // ignore prefetch errors
+      // Drop potentially corrupted raw entry so next click refetches cleanly
+      this.rawCache.delete(key);
+      return null;
     }
   }
 
-  _playBuffer(audioBuffer) {
+  // Throttled background prefetch (max 2 concurrent fetches) so opening Market/Exam never floods server
+  prefetch(zhText) {
+    if (!zhText) return;
+    const rate = this.settings.ttsRate || 0.95;
+    const key = `${rate}:${zhText}`;
+    if (this.bufferCache.has(key) || this.rawCache.has(key) || this.inFlight.has(key)) return;
+    if (this.prefetchQueue.some((item) => item.key === key)) return;
+    this.prefetchQueue.push({ key, zhText, rate });
+    this._drainPrefetchQueue();
+  }
+
+  _drainPrefetchQueue() {
+    while (this.prefetchActive < 2 && this.prefetchQueue.length > 0) {
+      const job = this.prefetchQueue.shift();
+      this.prefetchActive++;
+      this._fetchAudioBytes(job.zhText, job.rate, 0)
+        .then((raw) => {
+          if (raw && this.ctx && !this.bufferCache.has(job.key)) {
+            this.ctx
+              .decodeAudioData(raw.slice(0))
+              .then((decoded) => this.bufferCache.set(job.key, decoded))
+              .catch(() => {});
+          }
+        })
+        .finally(() => {
+          this.prefetchActive--;
+          this._drainPrefetchQueue();
+        });
+    }
+  }
+
+  _playBuffer(audioBuffer, seq) {
     const ctx = this.ensureCtx();
     if (!ctx || !audioBuffer || this.muted) return;
-    this._stopActiveTts();
+    if (seq !== this._speakSeq) return; // superseded by newer speak()
+
+    if (this.activeSource) {
+      try { this.activeSource.stop(); } catch {}
+      this.activeSource = null;
+    }
 
     const startNow = () => {
+      if (seq !== this._speakSeq || this.muted) return;
       const src = ctx.createBufferSource();
       src.buffer = audioBuffer;
       const gain = ctx.createGain();
@@ -269,41 +345,28 @@ class SoundEngine {
     const ctx = this.ensureCtx();
     const rate = this.settings.ttsRate || 0.95;
     const key = `${rate}:${zhText}`;
+    const seq = ++this._speakSeq;
 
     // 1. Instant playback from decoded AudioBuffer cache (0ms latency, never blocked on iOS!)
     if (ctx && this.bufferCache.has(key)) {
-      this._playBuffer(this.bufferCache.get(key));
+      this._playBuffer(this.bufferCache.get(key), seq);
       return;
     }
 
-    // 2. Fetch from /api/tts and decode into Web Audio API AudioBuffer (immune to Safari gesture-expiry!)
-    if (ctx && !this.ttsBackendDown) {
-      this._stopActiveTts();
-      const ctrl = new AbortController();
-      this.activeFetchCtrl = ctrl;
-      try {
-        const url = `/api/tts?text=${encodeURIComponent(zhText)}&rate=${encodeURIComponent(rate)}`;
-        const res = await fetch(url, { signal: ctrl.signal });
-        if (res.status === 503) {
-          this.ttsBackendDown = true;
-        } else if (res.ok && res.headers.get('content-type')?.startsWith('audio/')) {
-          const ab = await res.arrayBuffer();
-          if (ab.byteLength > 1000) {
-            const decoded = await ctx.decodeAudioData(ab.slice(0));
-            this.bufferCache.set(key, decoded);
-            if (!ctrl.signal.aborted) {
-              this._playBuffer(decoded);
-            }
-            return;
-          }
-        }
-      } catch (err) {
-        if (err && err.name === 'AbortError') return; // superseded by newer speak()
+    // 2. Deduplicated fetch + Web Audio decode (never races with prefetch(), retries once on blip!)
+    if (ctx) {
+      const decoded = await this._getDecodedBuffer(zhText, rate, ctx);
+      if (seq !== this._speakSeq) return; // superseded while fetching
+      if (decoded) {
+        this._playBuffer(decoded, seq);
+        return;
       }
     }
 
-    // 3. Fallback: Browser Web Speech API
-    this._speakBrowser(zhText);
+    // 3. Fallback: Browser Web Speech API (if server TTS failed after retry)
+    if (seq === this._speakSeq) {
+      this._speakBrowser(zhText);
+    }
   }
 
   _speakBrowser(zhText) {

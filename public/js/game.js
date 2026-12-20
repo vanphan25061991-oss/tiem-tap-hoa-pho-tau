@@ -18,9 +18,9 @@ import {
   generatePriceOptions,
   priceToChinese,
   qtyToChinese,
-} from './data.js?v=11';
+} from './data.js?v=13';
 import { renderAvatar, renderCat, renderCustomer, renderItemIcon, renderVendor } from './svg.js';
-import { sound } from './audio.js';
+import { sound } from './audio.js?v=13';
 import { api } from './api.js';
 
 const LOCAL_KEY = 'pho_tau_lam_giau_v1';
@@ -1002,6 +1002,8 @@ function renderPicker() {
             return;
           }
           pickerSelected.push(id);
+          // Warm TTS audio cache immediately when selecting a new item so Flashcard speaks with 0ms delay!
+          if (!isOld && ITEM_MAP[id]) sound.prefetch(ITEM_MAP[id].hz);
         }
         renderPicker();
       };
@@ -1539,6 +1541,7 @@ function openShop() {
     regularTips: 0,
     thiefLostItems: 0,
     thiefLostCost: 0,
+    thievesCaughtByGuard: 0,
     askedCounts: {},
     minute: 9 * 60,
     slots: [null, null, null], // 3 concurrent customers
@@ -1847,10 +1850,20 @@ function advanceAfterCustomer(slotIdx, boughtItem) {
     return;
   }
 
-  // Optional Thief Event in Stage 1 around customer 3-5
-  if (!state.guardHired && !shopSession.thiefSpawned && shopSession.served >= 2 && Math.random() < 0.32) {
-    setTimeout(() => triggerThiefEvent(slotIdx), 600);
-    return;
+  // Thief Event around customer 3-5: if Anh Hổ (保安) is hired, he catches the thief automatically!
+  if (!shopSession.thiefSpawned && shopSession.served >= 2 && Math.random() < 0.32) {
+    if (state.guardHired) {
+      shopSession.thiefSpawned = true;
+      shopSession.thievesCaughtByGuard++;
+      shopSession.repGain += 10;
+      state.rep += 10;
+      sound.play('correct');
+      updateHud();
+      showToast('💪 保安 虎哥 (Anh Hổ) vừa tóm gọn 1 tên trộm trước cửa! +10 uy tín!');
+    } else {
+      setTimeout(() => triggerThiefEvent(slotIdx), 600);
+      return;
+    }
   }
 
   // Refill vacated slot with a new walking customer!
@@ -2042,17 +2055,39 @@ function openCheckoutMiniGame(ord) {
   // Strict exact price calculation: qty × retail price
   const exactTotal = ord.qty * ord.item.price;
   ord.totalPrice = exactTotal;
-  $('checkoutPrice').textContent = `¥${exactTotal}`;
-  $('regScreen').textContent = `¥ ${exactTotal}`;
-  $('checkoutBreakdown').textContent = `${ord.qty} × ${ord.item.hz} (${ord.item.vi} · ¥${ord.item.price}) = ¥${exactTotal}`;
+
+  // Stage 2+ (便利店): ~50% of checkouts are 找钱 (Making Change: customer pays round bill -> 找您...块)!
+  const isChangeMode = state.stage >= 2 && Math.random() < 0.5;
+  const roundBills = [10, 20, 50, 100, 200, 500];
+  const paidBill = isChangeMode ? (roundBills.find((b) => b > exactTotal) || exactTotal + 10) : exactTotal;
+  const changeAmt = Math.max(1, paidBill - exactTotal);
+
+  if (isChangeMode) {
+    $('checkoutRibbon').innerHTML = `<span class="brush">收银台</span> <span>Thối tiền · 找钱</span>`;
+    $('checkoutPrice').textContent = `¥${paidBill}`;
+    $('regScreen').textContent = `¥ ${exactTotal}`;
+    $('checkoutPromptTitle').innerHTML = `Khách đưa ¥${paidBill} · <span class="zh">找钱</span>`;
+    $('checkoutBreakdown').textContent = `Tổng ¥${exactTotal} (${ord.qty} × ${ord.item.hz}) · chọn câu thối tiền đúng`;
+  } else {
+    $('checkoutRibbon').innerHTML = `<span class="brush">收银台</span> <span>Đọc giá</span>`;
+    $('checkoutPrice').textContent = `¥${exactTotal}`;
+    $('regScreen').textContent = `¥ ${exactTotal}`;
+    $('checkoutPromptTitle').innerHTML = `Khách hỏi <span class="zh">多少钱？</span>`;
+    $('checkoutBreakdown').textContent = `${ord.qty} × ${ord.item.hz} (${ord.item.vi} · ¥${ord.item.price}) = ¥${exactTotal}`;
+  }
 
   let payHearts = 2;
   const updatePayHearts = () => {
-    $('checkoutHearts').textContent = `Chọn đúng cách đọc tiếng Trung (sai 2 lần khách bỏ đi · ${'❤️'.repeat(payHearts)}${'🤍'.repeat(2 - payHearts)})`;
+    $('checkoutHearts').textContent = isChangeMode
+      ? `Chọn đúng câu thối tiền (sai 2 lần khách bỏ đi · ${'❤️'.repeat(payHearts)}${'🤍'.repeat(2 - payHearts)})`
+      : `Chọn đúng cách đọc tiếng Trung (sai 2 lần khách bỏ đi · ${'❤️'.repeat(payHearts)}${'🤍'.repeat(2 - payHearts)})`;
   };
   updatePayHearts();
 
-  const options = generatePriceOptions(exactTotal);
+  const rawOptions = generatePriceOptions(isChangeMode ? changeAmt : exactTotal);
+  const options = isChangeMode
+    ? rawOptions.map((o) => ({ ...o, hz: `找您${o.hz}`, py: `zhǎo nín ${o.py}` }))
+    : rawOptions;
   const correctOpt = options.find((o) => o.correct);
   if (correctOpt) sound.prefetch(correctOpt.hz);
 
@@ -2067,8 +2102,9 @@ function openCheckoutMiniGame(ord) {
     )
     .join('');
 
-  $('btnCheckoutSpeak').onclick = () => sound.speak('多少钱？');
-  sound.speak('多少钱？');
+  const openPromptZh = isChangeMode ? `给你${priceToChinese(paidBill).hz}。` : '多少钱？';
+  $('btnCheckoutSpeak').onclick = () => sound.speak(openPromptZh);
+  sound.speak(openPromptZh);
 
   // Day 1-3 shows 1-10 Chinese numeral cheat sheet; Day 4+ removes it just like original!
   const cs = $('checkoutCheatSheet');
@@ -2099,7 +2135,8 @@ function openCheckoutMiniGame(ord) {
     const totalTip = tip + regularBonus;
     const rev = exactTotal;
     const robotBonus = hasRobotBuff('vipTraffic') ? Math.ceil(exactTotal * 0.25) : 0;
-    let repEarned = totalTip > 0 ? 12 : 8;
+    const changeRepBonus = isChangeMode ? 3 : 0;
+    let repEarned = (totalTip > 0 ? 12 : 8) + changeRepBonus;
     if (hasPetBuff('repBoost')) repEarned = Math.ceil(repEarned * 1.25);
 
     shopSession.served++;
@@ -2120,7 +2157,9 @@ function openCheckoutMiniGame(ord) {
     updateShopClock();
 
     showToast(
-      totalTip > 0
+      isChangeMode
+        ? `Thối đúng ¥${changeAmt} (+3 uy tín)! +¥${rev}${totalTip > 0 ? ` & tip +¥${totalTip}` : ''}!`
+        : totalTip > 0
         ? `Chuẩn xác! +¥${rev} & tip +¥${totalTip}${regularBonus ? ' (❤ Khách quen)' : ''}${robotBonus ? ` (+¥${robotBonus} Robot)` : ''}!`
         : `Đã thu +¥${rev}!`
     );
@@ -2227,7 +2266,14 @@ function openLedger() {
   if (thiefRow) {
     if ((s.thiefLostItems || 0) > 0) {
       thiefRow.classList.remove('hidden');
+      thiefRow.firstElementChild.textContent = '小偷 Bị trộm hàng';
+      $('lgThief').style.color = 'var(--red)';
       $('lgThief').textContent = `-${s.thiefLostItems} món (vốn ¥${s.thiefLostCost || 0})`;
+    } else if ((s.thievesCaughtByGuard || 0) > 0) {
+      thiefRow.classList.remove('hidden');
+      thiefRow.firstElementChild.textContent = '抓小偷 Bảo vệ 虎哥 bắt trộm';
+      $('lgThief').style.color = '#1F835F';
+      $('lgThief').textContent = `Bắt được ${s.thievesCaughtByGuard} tên ✓`;
     } else {
       thiefRow.classList.add('hidden');
     }
@@ -2985,33 +3031,67 @@ function openTeaModal() {
   $('modTea').classList.remove('hidden');
   if (state.guardHired) {
     $('teaBody').innerHTML =
-      '<strong>Anh Hổ (虎哥):</strong> "Yên tâm nhé chủ tiệm! Có tôi đứng canh trước cửa, đám trộm vặt không dám bén mảng đâu!"';
+      '<strong>Anh Hổ (保安 虎哥):</strong> "Yên tâm nhé chủ tiệm! Có tôi đứng canh trước cửa, đám trộm vặt không dám bén mảng đâu!"';
     $('teaActions').innerHTML = `<button type="button" class="btn btn-mint btn-sm" data-close="modTea">Cảm ơn Anh Hổ!</button>`;
   } else if (state.stage < 2) {
     $('teaBody').innerHTML =
-      '<strong>Anh Hổ (虎哥):</strong> "Tiệm nhỏ giai đoạn 1 cứ tự hô <strong>站住！</strong> (Đứng lại!) khi thấy trộm nhé! Khi nào nâng cấp lên <strong>便利店 (GĐ2)</strong>, tôi sẽ nhận làm bảo vệ cho tiệm với giá ¥120."';
+      '<strong>Anh Hổ (虎哥):</strong> "Tiệm nhỏ giai đoạn 1 cứ tự hô <strong>站住！</strong> (Đứng lại!) khi thấy trộm nhé! Khi nào nâng cấp lên <strong>便利店 (GĐ2)</strong>, tôi sẽ nhận làm bảo vệ <strong>保安</strong> cho tiệm với phí ¥200."';
     $('teaActions').innerHTML = `<button type="button" class="btn btn-mint btn-sm" data-close="modTea">Đã hiểu!</button>`;
   } else {
-    $('teaBody').innerHTML =
-      '<strong>Anh Hổ (虎哥):</strong> "Chúc mừng khai trương <strong>便利店</strong>! Thuê tôi trông tiệm vĩnh viễn với giá <strong>¥120</strong> — đảm bảo không bao giờ mất hàng vì trộm!"';
-    $('teaActions').innerHTML = `
-      <button type="button" class="btn btn-paper btn-sm" data-close="modTea">Để sau</button>
-      <button type="button" class="btn btn-orange btn-sm" id="btnHireGuard">Thuê Anh Hổ · ¥120</button>`;
-    $('btnHireGuard').onclick = () => {
-      if (state.money < 120) {
-        showToast('Chưa đủ ¥120 để thuê Anh Hổ!');
-        sound.play('wrong');
-        return;
-      }
-      state.money -= 120;
-      state.guardHired = true;
-      sound.play('fanfare');
-      persistState();
-      updateHud();
-      renderStreet();
-      $('modTea').classList.add('hidden');
-      showToast('🛡 Đã thuê Anh Hổ bảo vệ tiệm!');
-    };
+    const jobs = shuffle([
+      { hz: '保安', py: 'bǎo’ān', ok: true },
+      { hz: '司机', py: 'sījī', ok: false },
+      { hz: '医生', py: 'yīshēng', ok: false },
+      { hz: '老师', py: 'lǎoshī', ok: false },
+    ]);
+    sound.prefetch('保安');
+    $('teaBody').innerHTML = `
+      <div style="margin-bottom:8px;">
+        <strong>虎哥: <span class="zh">你要请什么人？</span></strong> (Bạn muốn thuê người gì?)<br/>
+        <span style="font-size:12px;color:var(--muted);">Thuê bảo vệ canh tiệm vĩnh viễn: phí <strong>¥200</strong> (bạn đang có ¥${state.money}). Chọn đúng nghề để thuê:</span>
+      </div>
+      <div class="quiz-grid" id="teaJobQuiz" style="max-width:none;">
+        ${jobs
+          .map(
+            (j, i) => `<button type="button" class="quiz-opt" data-jidx="${i}">
+              <span class="zh" style="font-size:16px;font-weight:900;">${j.hz}</span>
+              <span style="font-size:11.5px;color:#1F835F;font-weight:700;margin-left:4px;">${j.py}</span>
+            </button>`
+          )
+          .join('')}
+      </div>`;
+    $('teaActions').innerHTML = `<button type="button" class="btn btn-paper btn-sm" data-close="modTea">Ra phố</button>`;
+    $('teaJobQuiz')
+      .querySelectorAll('[data-jidx]')
+      .forEach((b) => {
+        b.onclick = () => {
+          const picked = jobs[Number(b.dataset.jidx)];
+          if (!picked.ok) {
+            b.classList.add('wrong', 'shake');
+            b.disabled = true;
+            sound.play('wrong');
+            showToast(`"${picked.hz}" không phải bảo vệ! Hãy chọn đúng từ "bảo vệ" nhé.`);
+            return;
+          }
+          if (state.money < 200) {
+            sound.play('wrong');
+            showToast('Chưa đủ ¥200 để thuê 保安 虎哥!');
+            return;
+          }
+          b.classList.add('right');
+          state.money -= 200;
+          state.guardHired = true;
+          sound.play('fanfare');
+          sound.speak('保安');
+          persistState();
+          updateHud();
+          renderStreet();
+          setTimeout(() => {
+            $('modTea').classList.add('hidden');
+            showToast('🛡 Đã thuê 保安 虎哥 (Anh Hổ)! Anh ấy sẽ tự động tóm trộm giúp bạn!');
+          }, 420);
+        };
+      });
   }
   $('teaActions').querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => $('modTea').classList.add('hidden')));
 }
@@ -3077,18 +3157,23 @@ function tryUpgradeStage() {
   if (state.rep >= cur.nextRep && state.money >= cur.nextMoney) {
     state.money -= cur.nextMoney;
     state.stage += 1;
+    // Authentic Stage 2 Opening Red Envelope (开业红包 +¥300!)
+    let bonusMsg = '';
+    if (state.stage === 2) {
+      state.money += 300;
+      bonusMsg = ' Nhận lì xì 开业红包 +¥300! Mở khoá Thối tiền (找钱), Bảo vệ Anh Hổ (保安) & Tiệm thú cưng (宠物店)!';
+    } else if (state.stage === 3) {
+      state.money += 400;
+      bonusMsg = ' Nhận lì xì +¥400 & mở khoá Tiệm robot (机器人店)!';
+    } else {
+      bonusMsg = ' Đỉnh cao thương gia Phố Tàu!';
+    }
     sound.play('fanfare');
     persistState();
     updateHud();
     renderStreet();
     const nextInfo = STAGES.find((s) => s.stage === state.stage);
-    const unlockNote =
-      state.stage === 2
-        ? ' Đã mở khoá Anh Hổ & Tiệm thú cưng (宠物店)!'
-        : state.stage === 3
-        ? ' Đã mở khoá Tiệm robot (机器人店)!'
-        : ' Đỉnh cao thương gia Phố Tàu!';
-    showToast(`🎉 Nâng cấp thành công lên ${nextInfo.vi} ${nextInfo.zh} (GĐ${state.stage})!${unlockNote}`);
+    showToast(`🎉 开业大吉! Khai trương ${nextInfo.vi} ${nextInfo.zh} (GĐ${state.stage})!${bonusMsg}`);
   } else {
     showToast(`Cần đủ ${cur.nextRep} Uy tín (hiện ${state.rep}) và ¥${cur.nextMoney} (hiện ¥${state.money}) để lên ${cur.nextZh}!`);
   }
@@ -3144,14 +3229,54 @@ function openPetShop(tab = 'adopt') {
           showToast('Chưa đủ tiền để nhận nuôi bé này!');
           return;
         }
-        state.money -= pet.price;
-        state.pets = [...(state.pets || []), pet.id];
-        sound.play('fanfare');
-        sound.speak(pet.hz);
-        updateHud();
-        persistState();
-        showToast(`🐾 Đã đón ${pet.vi} (${pet.hz}) về tiệm! ${pet.buff}`);
-        openPetShop('adopt');
+        // Authentic Pet Shop naming quiz: "Chủ tiệm hỏi 你要哪个？ Gọi đúng tên..."
+        const opts = shuffle([pet, ...PETS.filter((p) => p.id !== pet.id).slice(0, 3)]);
+        sound.prefetch(pet.hz);
+        body.innerHTML = `
+          <div style="text-align:center;padding:8px 4px;">
+            <div style="font-size:44px;margin-bottom:4px;">${pet.emoji}</div>
+            <div style="font-size:14px;font-weight:900;margin-bottom:4px;">
+              Chủ tiệm hỏi <span class="zh" style="color:var(--red);">你要哪个？</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px;">
+              Gọi đúng tên tiếng Trung của <strong>${pet.vi}</strong> để đón về (¥${pet.price}):
+            </div>
+            <div class="quiz-grid" id="petAdoptQuiz" style="max-width:420px;margin:0 auto 10px;">
+              ${opts
+                .map(
+                  (o) => `<button type="button" class="quiz-opt" data-poid="${o.id}">
+                    <div class="zh" style="font-size:16px;font-weight:900;">${o.hz}</div>
+                    <div style="font-size:11px;color:#1F835F;font-weight:700;">${o.py}</div>
+                  </button>`
+                )
+                .join('')}
+            </div>
+            <button type="button" class="btn btn-paper btn-sm" id="btnPetQuizBack">← Quay lại</button>
+          </div>`;
+        $('btnPetQuizBack').onclick = () => { sound.play('click'); openPetShop('adopt'); };
+        $('petAdoptQuiz')
+          .querySelectorAll('[data-poid]')
+          .forEach((ob) => {
+            ob.onclick = () => {
+              if (ob.dataset.poid !== pet.id) {
+                ob.classList.add('wrong', 'shake');
+                ob.disabled = true;
+                sound.play('wrong');
+                return;
+              }
+              ob.classList.add('right');
+              state.money -= pet.price;
+              state.pets = [...(state.pets || []), pet.id];
+              sound.play('fanfare');
+              sound.speak(pet.hz);
+              updateHud();
+              persistState();
+              setTimeout(() => {
+                showToast(`🐾 Đã đón ${pet.vi} (${pet.hz}) về tiệm! ${pet.buff}`);
+                openPetShop('adopt');
+              }, 420);
+            };
+          });
       };
     });
   } else {
