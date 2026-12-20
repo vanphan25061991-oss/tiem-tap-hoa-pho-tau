@@ -1002,8 +1002,8 @@ function renderPicker() {
             return;
           }
           pickerSelected.push(id);
-          // Warm TTS audio cache immediately when selecting a new item so Flashcard speaks with 0ms delay!
-          if (!isOld && ITEM_MAP[id]) sound.prefetch(ITEM_MAP[id].hz);
+          // Speak Chinese pronunciation immediately when selecting any item in 购物单 (also caches for 0ms Flashcard playback!)
+          if (ITEM_MAP[id]) sound.speak(ITEM_MAP[id].hz);
         }
         renderPicker();
       };
