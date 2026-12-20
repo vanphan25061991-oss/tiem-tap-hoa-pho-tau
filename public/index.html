@@ -14,12 +14,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800;900&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=14" />
+  <link rel="stylesheet" href="/css/style.css?v=15" />
 </head>
 <body>
-  <canvas id="snowCanvas"></canvas>
-
   <div id="wrap">
+    <canvas id="snowCanvas"></canvas>
     <div id="stage">
       <!-- Global Top HUD (visible on Street, Market, Shop) -->
       <div id="hud" class="hidden">
@@ -330,6 +329,8 @@
             <div class="ledger-row" id="lgRegularRow"><span>熟客 ❤ Khách quen hài lòng</span><span style="color:#C45A00;" id="lgRegular">0/0 · tip +¥0</span></div>
             <div class="ledger-row"><span>成本 Giá vốn hàng đã bán</span><span style="color:var(--red);" id="lgCost">-¥0</span></div>
             <div class="ledger-row"><span>损失 Khách bỏ đi</span><span style="color:var(--red);" id="lgLost">0 khách</span></div>
+            <div class="ledger-row hidden" id="lgPetRow"><span>宠物粮 Thức ăn thú cưng</span><span style="color:var(--red);" id="lgPet">-¥5</span></div>
+            <div class="ledger-row hidden" id="lgGuardRow"><span>保安 Lương bảo vệ 虎哥</span><span style="color:var(--red);" id="lgGuard">-¥8</span></div>
             <div class="ledger-row hidden" id="lgThiefRow"><span>小偷 Bị trộm hàng</span><span style="color:var(--red);" id="lgThief">0 món</span></div>
             <div style="font-size:11.5px;color:var(--muted);margin-top:8px;">Hàng còn trên kệ được giữ nguyên sang ngày mai.</div>
             <div class="ledger-total">
@@ -678,7 +679,7 @@
     <span style="font-size:13px;opacity:0.8;">Tiệm Tạp Hoá Phố Tàu hiển thị đẹp nhất ở chế độ nằm ngang.</span>
   </div>
 
-  <script type="module" src="/js/game.js?v=14"></script>
+  <script type="module" src="/js/game.js?v=15"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

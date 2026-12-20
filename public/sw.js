@@ -1,4 +1,4 @@
-const CACHE_NAME = 'photau-pwa-v14';
+const CACHE_NAME = 'photau-pwa-v15';
 const CORE_ASSETS = [
   '/',
   '/index.html',
