@@ -848,9 +848,9 @@ function startCatOnboarding(step) {
   }
 }
 
-// ---------- Screen 4: Wholesale Market (Max 3 New Words + Easy Old-Item Restock) ----------
+// ---------- Screen 4: Wholesale Market (Max 3 New Words + Up to 50 Old-Item Bulk Restock) ----------
 const MAX_NEW_PER_TRIP = 3;
-const MAX_RESTOCK_PER_TRIP = 8;
+const MAX_RESTOCK_PER_TRIP = 50;
 
 function openMarket() {
   showScreen('scrMarket');
@@ -881,8 +881,31 @@ function getInitialOldRestockPicks() {
   return getUnlockedItems()
     .filter((i) => state.vocab[i.id] && (state.inventory[i.id] || 0) <= 1)
     .sort((a, b) => (state.inventory[a.id] || 0) - (state.inventory[b.id] || 0))
-    .slice(0, 4)
+    .slice(0, 10)
     .map((i) => i.id);
+}
+
+function selectAllLowOldItems() {
+  const existingNew = pickerSelected.filter((id) => !state.vocab[id]).slice(0, MAX_NEW_PER_TRIP);
+  const lowOld = ITEMS.filter((i) => state.vocab[i.id] && (state.inventory[i.id] || 0) <= 2)
+    .sort((a, b) => (state.inventory[a.id] || 0) - (state.inventory[b.id] || 0))
+    .slice(0, MAX_RESTOCK_PER_TRIP)
+    .map((i) => i.id);
+  if (lowOld.length === 0) {
+    // If all old items have > 2 stock, select all learned items (up to 50) so user can top up freely!
+    const allOld = ITEMS.filter((i) => !!state.vocab[i.id])
+      .sort((a, b) => (state.inventory[a.id] || 0) - (state.inventory[b.id] || 0))
+      .slice(0, MAX_RESTOCK_PER_TRIP)
+      .map((i) => i.id);
+    if (allOld.length === 0) {
+      showToast('Bạn chưa có món cũ nào để nhập bù!');
+      return pickerSelected;
+    }
+    showToast(`Đã chọn tất cả ${allOld.length} món cũ để nhập thêm!`);
+    return [...allOld, ...existingNew];
+  }
+  showToast(`Đã chọn ${lowOld.length} món cũ sắp hết hàng (tồn ≤ 2)!`);
+  return [...lowOld, ...existingNew];
 }
 
 function suggestMarketItems() {
@@ -893,7 +916,7 @@ function suggestMarketItems() {
     .sort((a, b) => (state.inventory[a.id] || 0) - (state.inventory[b.id] || 0));
 
   const newPicks = shuffle(unseen).slice(0, MAX_NEW_PER_TRIP);
-  const oldPicks = lowOld.slice(0, 3);
+  const oldPicks = lowOld.slice(0, 10);
   return [...oldPicks.map((i) => i.id), ...newPicks.map((i) => i.id)];
 }
 
@@ -998,27 +1021,41 @@ function startMarketFlow(itemIds, clearanceIds = []) {
     state.lastClearanceDay = state.day;
   }
 
-  // Order queue: restock old items first (fast qty pick), then learn the 3 new words!
-  const sortedQueue = [
-    ...itemIds.filter((id) => !!state.vocab[id]),
-    ...itemIds.filter((id) => !state.vocab[id]),
-  ];
+  // Separate old restock items vs new words to learn
+  const oldIds = itemIds.filter((id) => !!state.vocab[id]);
+  const newIds = itemIds.filter((id) => !state.vocab[id]);
+  const useBulkRestock = oldIds.length >= 2;
+  const sortedQueue = [...oldIds, ...newIds];
 
-  const firstItemIsOld = sortedQueue.length > 0 && !!state.vocab[sortedQueue[0]];
-
-  // Prefetch pronunciation of all queued items & clearance items so Flashcards auto-speak INSTANTLY!
-  [...clearanceIds, ...sortedQueue].forEach((id) => {
+  // Prefetch pronunciation of all queued new items & clearance items so Flashcards auto-speak INSTANTLY!
+  [...clearanceIds, ...newIds].forEach((id) => {
     const it = ITEM_MAP[id];
     if (it) sound.prefetch(it.hz);
   });
+
+  const bulkQtys = {};
+  oldIds.forEach((id) => {
+    const stock = state.inventory[id] || 0;
+    bulkQtys[id] = stock === 0 ? 4 : 3;
+  });
+
+  const nextAfterClearance = useBulkRestock
+    ? 'bulk_restock'
+    : sortedQueue.length > 0 && !!state.vocab[sortedQueue[0]]
+    ? 'qty'
+    : 'flash';
 
   marketSession = {
     clearanceQueue: clearanceIds,
     clearanceIdx: 0,
     clearanceDiscount: 0,
+    oldIds,
+    newIds,
+    useBulkRestock,
+    bulkQtys,
     queue: sortedQueue,
     idx: 0,
-    step: clearanceIds.length > 0 ? 'clearance' : firstItemIsOld ? 'qty' : 'flash',
+    step: clearanceIds.length > 0 ? 'clearance' : nextAfterClearance,
     cart: [],
     newWordsCount: 0,
   };
@@ -1091,8 +1128,12 @@ function renderMarketStep() {
             setTimeout(() => {
               ms.clearanceIdx++;
               if (ms.clearanceIdx >= ms.clearanceQueue.length) {
-                const nextId = ms.queue[ms.idx];
-                ms.step = nextId && state.vocab[nextId] ? 'qty' : 'flash';
+                if (ms.useBulkRestock && ms.oldIds.length >= 2) {
+                  ms.step = 'bulk_restock';
+                } else {
+                  const nextId = ms.queue[ms.idx];
+                  ms.step = nextId && state.vocab[nextId] ? 'qty' : 'flash';
+                }
               }
               renderMarketStep();
             }, 650);
@@ -1103,6 +1144,128 @@ function renderMarketStep() {
           }
         };
       });
+    return;
+  }
+
+  // Fast 1-screen Bulk Old-Item Restock (supports up to 50 old items at once!)
+  if (ms.step === 'bulk_restock') {
+    const botDisc = hasRobotBuff('wholesaleDiscount') ? 0.2 : 0;
+    const totalDisc = Math.min(0.45, (ms.clearanceDiscount || 0) + botDisc);
+    const hasDisc = totalDisc > 0;
+    const discPct = Math.round(totalDisc * 100);
+    const getUnitCost = (it) => (hasDisc ? Math.max(1, Math.round(it.cost * (1 - totalDisc))) : it.cost);
+
+    $('marketRibbon').innerHTML = `<span class="brush">补货</span> <span>Nhập bù hàng cũ (${ms.oldIds.length} món)${hasDisc ? ` · −${discPct}%` : ''}</span>`;
+    $('vendorQuote').textContent = hasDisc
+      ? `胖老板: Đã giảm ${discPct}%! Chỉnh số lượng nhập bù hàng cũ rồi bấm xác nhận nhé!`
+      : `胖老板: Chọn số lượng nhập bù ${ms.oldIds.length} món cũ (tối đa 50 món/chuyến)!`;
+
+    const renderBulkBody = () => {
+      let bulkTotal = 0;
+      let bulkSelectedCnt = 0;
+      ms.oldIds.forEach((id) => {
+        const q = ms.bulkQtys[id] || 0;
+        if (q > 0) {
+          bulkSelectedCnt++;
+          bulkTotal += q * getUnitCost(ITEM_MAP[id]);
+        }
+      });
+
+      const overBudget = bulkTotal > state.money;
+      $('marketCardBody').innerHTML = `
+        <div class="bulk-restock-wrap">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:11.5px;font-weight:800;color:#1F835F;">
+              NHẬP BÙ NHANH HÀNG CŨ ${hasDisc ? `<span class="disc-badge">🔥 GIẢM ${discPct}%</span>` : ''}
+            </span>
+            <div style="display:flex;gap:5px;">
+              <button type="button" class="btn btn-paper btn-sm" id="btnBulkAll3" style="padding:2px 8px;font-size:10.5px;">Tất cả ×3</button>
+              <button type="button" class="btn btn-paper btn-sm" id="btnBulkAll5" style="padding:2px 8px;font-size:10.5px;">Tất cả ×5</button>
+            </div>
+          </div>
+          <div class="bulk-restock-list" id="bulkRestockList">
+            ${ms.oldIds
+              .map((id) => {
+                const it = ITEM_MAP[id];
+                const uCost = getUnitCost(it);
+                const stock = state.inventory[id] || 0;
+                const q = ms.bulkQtys[id] || 0;
+                return `
+                  <div class="bulk-restock-row">
+                    <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
+                      ${renderItemIcon(it.id, 26)}
+                      <div style="min-width:0;">
+                        <div style="font-size:11.5px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                          <span class="zh">${it.hz}</span> <span style="color:var(--muted);font-weight:700;">${it.vi}</span>
+                        </div>
+                        <div style="font-size:10px;color:var(--muted);">
+                          tồn ${stock} · ${hasDisc ? `<s style="opacity:0.55;">¥${it.cost}</s> <b style="color:#0E8A61;">¥${uCost}</b>` : `¥${uCost}`}/${it.mw}
+                        </div>
+                      </div>
+                    </div>
+                    <div class="bulk-stepper">
+                      <button type="button" class="bulk-btn" data-bdec="${it.id}">−</button>
+                      <span class="bulk-qty">${q}</span>
+                      <button type="button" class="bulk-btn" data-binc="${it.id}">+</button>
+                    </div>
+                  </div>`;
+              })
+              .join('')}
+          </div>
+          <div class="bulk-restock-foot">
+            <span style="color:${overBudget ? '#D83232' : 'var(--ink)'};">
+              Tổng: <strong>¥${bulkTotal}</strong> · Vốn: ¥${state.money}
+            </span>
+            <button type="button" class="btn btn-mint btn-sm" id="btnBulkConfirm" ${overBudget ? 'disabled' : ''}>
+              ${bulkSelectedCnt > 0 ? `✅ Nhập bù ${bulkSelectedCnt} món →` : 'Bỏ qua nhập bù →'}
+            </button>
+          </div>
+        </div>`;
+
+      $('btnBulkAll3').onclick = () => {
+        sound.play('click');
+        ms.oldIds.forEach((id) => (ms.bulkQtys[id] = 3));
+        renderBulkBody();
+      };
+      $('btnBulkAll5').onclick = () => {
+        sound.play('click');
+        ms.oldIds.forEach((id) => (ms.bulkQtys[id] = 5));
+        renderBulkBody();
+      };
+      $('bulkRestockList').querySelectorAll('[data-bdec]').forEach((b) => {
+        b.onclick = () => {
+          const id = b.dataset.bdec;
+          ms.bulkQtys[id] = Math.max(0, (ms.bulkQtys[id] || 0) - 1);
+          sound.play('click');
+          renderBulkBody();
+        };
+      });
+      $('bulkRestockList').querySelectorAll('[data-binc]').forEach((b) => {
+        b.onclick = () => {
+          const id = b.dataset.binc;
+          ms.bulkQtys[id] = Math.min(20, (ms.bulkQtys[id] || 0) + 1);
+          sound.play('click');
+          renderBulkBody();
+        };
+      });
+      $('btnBulkConfirm').onclick = () => {
+        sound.play('coin');
+        ms.oldIds.forEach((id) => {
+          const q = ms.bulkQtys[id] || 0;
+          if (q > 0) {
+            const it = ITEM_MAP[id];
+            const uCost = getUnitCost(it);
+            ms.cart.push({ id, qty: q, unitCost: uCost, totalCost: q * uCost, isNew: false });
+          }
+        });
+        // Advance queue index past all old items straight into new words (or receipt!)
+        ms.idx = ms.oldIds.length;
+        ms.step = ms.idx < ms.queue.length ? 'flash' : 'done';
+        renderMarketStep();
+      };
+    };
+
+    renderBulkBody();
     return;
   }
 
@@ -1232,7 +1395,7 @@ function renderMarketStep() {
     $('vendorQuote').textContent = hasDisc
       ? `胖老板: Đã giảm ${discPct}%! Lấy mấy ${item.mw} ${item.hz}?`
       : `胖老板: Lấy mấy ${item.mw} (${item.mwPy}) ${item.hz}?`;
-    const qtys = [1, 2, 3, 5];
+    const qtys = isNew ? [1, 2, 3, 5] : [1, 2, 3, 5, 10];
     const profitEach = Math.max(1, item.price - unitCost);
     $('marketCardBody').innerHTML = `
       <div style="font-size:12px;font-weight:800;color:#1F835F;">
@@ -1298,7 +1461,7 @@ function showMarketReceipt() {
 
   const grandTotal = ms.cart.reduce((s, c) => s + c.totalCost, 0);
   $('receiptDayLabel').textContent = `PHIẾU NHẬP HÀNG · 第${state.day}天`;
-  $('receiptNewWords').textContent = String(ms.newWordsCount || ms.cart.length);
+  $('receiptNewWords').textContent = String(ms.newWordsCount);
   $('receiptTotal').textContent = `¥${grandTotal}`;
   $('receiptList').innerHTML = ms.cart
     .map((c) => {
@@ -1357,8 +1520,11 @@ function openShop() {
     }
   };
 
-  const baseQuota = Math.min(14, 8 + state.day * 2);
-  const quota = baseQuota + (hasRobotBuff('vipTraffic') ? 3 : 0);
+  // Progressive customer volume scaling up every day & shop stage so players review old words thoroughly!
+  // Day 1: 12, Day 2: 16, Day 3: 20, Day 4: 24, Day 5: 28, Day 6: 32, Day 7: 36, Day 8+: 40..60 (+stage & Robot VIP)
+  const dayQuota = state.day <= 7 ? 8 + state.day * 4 : Math.min(60, 36 + (state.day - 7) * 4);
+  const stageBonus = (state.stage - 1) * 4;
+  const quota = dayQuota + stageBonus + (hasRobotBuff('vipTraffic') ? 5 : 0);
   shopSession = {
     quota,
     spawned: 0,
@@ -1373,6 +1539,7 @@ function openShop() {
     regularTips: 0,
     thiefLostItems: 0,
     thiefLostCost: 0,
+    askedCounts: {},
     minute: 9 * 60,
     slots: [null, null, null], // 3 concurrent customers
     activeSlot: -1,
@@ -1476,13 +1643,44 @@ function updateShopClock() {
 function buildCustomerOrder(excludeCustIds = []) {
   const stocked = Object.keys(state.inventory).filter((id) => state.inventory[id] > 0);
   const learned = Object.keys(state.vocab);
+  const asked = shopSession?.askedCounts || {};
+
+  // Pick least-asked items with preference for lower SRS mastery so old vocabulary gets thoroughly reviewed!
+  const pickWeighted = (ids) => {
+    if (ids.length === 0) return null;
+    const sorted = [...ids].sort((a, b) => {
+      const ca = asked[a] || 0;
+      const cb = asked[b] || 0;
+      if (ca !== cb) return ca - cb;
+      const la = state.vocab[a]?.level || 1;
+      const lb = state.vocab[b]?.level || 1;
+      return la - lb;
+    });
+    // Pick randomly among the top 4 freshest / least-mastered candidates for natural variety
+    const topPool = sorted.slice(0, Math.min(4, sorted.length));
+    return topPool[Math.floor(Math.random() * topPool.length)];
+  };
+
+  const todaySet = new Set(state.todayWords || []);
+  const oldStocked = stocked.filter((id) => !todaySet.has(id));
+  const todayStocked = stocked.filter((id) => todaySet.has(id));
+
   let itemId;
-  if (stocked.length > 0 && (Math.random() < 0.85 || learned.length === 0)) {
-    itemId = stocked[Math.floor(Math.random() * stocked.length)];
+  if (stocked.length > 0 && (Math.random() < 0.88 || learned.length === 0)) {
+    if (oldStocked.length > 0 && todayStocked.length > 0) {
+      // 55% old words (spaced-repetition review!) + 45% today's newly learned words
+      itemId = Math.random() < 0.55 ? pickWeighted(oldStocked) : pickWeighted(todayStocked);
+    } else {
+      itemId = pickWeighted(stocked);
+    }
   } else if (learned.length > 0) {
-    itemId = learned[Math.floor(Math.random() * learned.length)];
+    itemId = pickWeighted(learned);
   } else {
     itemId = 'apple';
+  }
+
+  if (shopSession?.askedCounts) {
+    shopSession.askedCounts[itemId] = (shopSession.askedCounts[itemId] || 0) + 1;
   }
 
   const item = ITEM_MAP[itemId];
@@ -1913,7 +2111,7 @@ function openCheckoutMiniGame(ord) {
     shopSession.tips += totalTip + robotBonus;
     shopSession.cogs += ord.totalCost;
     shopSession.repGain += repEarned;
-    shopSession.minute += Math.round(520 / shopSession.quota);
+    shopSession.minute = Math.min(18 * 60, shopSession.minute + Math.max(5, Math.round(540 / shopSession.quota)));
 
     state.money += rev + totalTip + robotBonus;
     state.rep += repEarned;
@@ -1995,7 +2193,7 @@ function handleOutOfStock() {
     sound.play('correct');
     showToast(`Đúng rồi! Hết hàng · nói 没有了 (méiyǒu le) · +5 uy tín · mai nhớ nhập thêm ${ord.item.hz} nhé!`);
   }
-  shopSession.minute += Math.round(480 / shopSession.quota);
+  shopSession.minute = Math.min(18 * 60, shopSession.minute + Math.max(5, Math.round(540 / shopSession.quota)));
   updateHud();
   updateShopClock();
   setTimeout(() => advanceAfterCustomer(ord.slotIdx, false), 380);
@@ -3182,6 +3380,11 @@ function bindEvents() {
 
   // Market Picker
   $('btnMarketBackStreet').onclick = () => { sound.play('click'); openStreet(1470); };
+  $('btnPickerAllOld').onclick = () => {
+    sound.play('click');
+    pickerSelected = selectAllLowOldItems();
+    renderPicker();
+  };
   $('btnPickerSuggest').onclick = () => {
     sound.play('click');
     pickerSelected = suggestMarketItems();
