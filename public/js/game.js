@@ -18,7 +18,7 @@ import {
   generatePriceOptions,
   priceToChinese,
   qtyToChinese,
-} from './data.js?v=15';
+} from './data.js?v=16';
 import { renderAvatar, renderCat, renderCustomer, renderItemIcon, renderVendor } from './svg.js';
 import { sound } from './audio.js?v=13';
 import { api } from './api.js';
@@ -771,7 +771,15 @@ function updateStreetGuide() {
     return;
   }
   guide.classList.remove('hidden');
-  if (state.phase === 'morning') {
+  const pendingLic = LICENSE_EXAMS.find(
+    (e) => e.id !== 'lic6' && state.day >= e.unlockDay && !state.licenses[e.id]?.passed
+  );
+  if (state.phase === 'morning' && pendingLic) {
+    $('guideArrow').textContent = '←';
+    $('guideTitle').textContent = 'Văn phòng · thi Giấy phép';
+    $('guideSub').textContent = `Thi "${pendingLic.title}" (10 câu) để mở khoá nhập hàng mới!`;
+    guide.onclick = () => walkToBuilding(BUILDINGS.find((b) => b.id === 'office'));
+  } else if (state.phase === 'morning') {
     $('guideArrow').textContent = '→';
     $('guideTitle').textContent = 'Chợ sỉ 批发市场';
     $('guideSub').textContent = `Sáng ngày ${state.day} · nhập hàng & học từ mới · chạm để đi`;
@@ -872,13 +880,19 @@ function openMarket() {
   }
 }
 
+function isCategoryUnlocked(cat) {
+  if (!cat) return false;
+  if (cat.reqLicense) return !!state.licenses[cat.reqLicense]?.passed;
+  return cat.unlockDay <= state.day;
+}
+
 function getUnlockedItems() {
-  const unlockedCats = new Set(CATEGORIES.filter((c) => c.unlockDay <= state.day).map((c) => c.id));
+  const unlockedCats = new Set(CATEGORIES.filter((c) => isCategoryUnlocked(c)).map((c) => c.id));
   return ITEMS.filter((i) => unlockedCats.has(i.cat));
 }
 
 function getInitialOldRestockPicks() {
-  return getUnlockedItems()
+  return ITEMS
     .filter((i) => state.vocab[i.id] && (state.inventory[i.id] || 0) <= 1)
     .sort((a, b) => (state.inventory[a.id] || 0) - (state.inventory[b.id] || 0))
     .slice(0, 10)
@@ -921,7 +935,7 @@ function suggestMarketItems() {
 }
 
 function renderPicker() {
-  const unlockedCats = new Set(CATEGORIES.filter((c) => c.unlockDay <= state.day).map((c) => c.id));
+  const unlockedCats = new Set(CATEGORIES.filter((c) => isCategoryUnlocked(c)).map((c) => c.id));
   const oldLearnedCount = Object.keys(state.vocab).length;
 
   $('pickerCats').innerHTML = [
@@ -946,26 +960,55 @@ function renderPicker() {
     });
 
   let list;
+  let lockBannerHtml = '';
   if (pickerCat === 'restock') {
     list = ITEMS.filter((i) => !!state.vocab[i.id]).sort(
       (a, b) => (state.inventory[a.id] || 0) - (state.inventory[b.id] || 0)
     );
   } else if (pickerCat === 'all') {
-    list = ITEMS;
+    // Show unlocked categories first, then locked categories
+    list = [
+      ...ITEMS.filter((i) => unlockedCats.has(i.cat) || !!state.vocab[i.id]),
+      ...ITEMS.filter((i) => !unlockedCats.has(i.cat) && !state.vocab[i.id]),
+    ];
+    const nextPendingLic = LICENSE_EXAMS.find(
+      (e) => e.id !== 'lic6' && state.day >= e.unlockDay && !state.licenses[e.id]?.passed
+    );
+    if (nextPendingLic) {
+      lockBannerHtml = `<div style="grid-column:1/-1;background:#FFF4D6;border:2px solid #D88A1E;border-radius:10px;padding:6px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;font-weight:800;color:#7A4400;">
+        <span>📋 Cần thi đậu Giấy phép "${nextPendingLic.title}" (Ngày ${nextPendingLic.unlockDay}) để mở khoá thêm nhóm hàng mới!</span>
+        <button type="button" class="btn btn-red btn-sm" id="btnGoLicFromPicker" style="padding:3px 10px;font-size:11px;flex-shrink:0;">Thi Giấy phép ▶</button>
+      </div>`;
+    }
   } else {
     list = ITEMS.filter((i) => i.cat === pickerCat);
+    const activeCatObj = CATEGORIES.find((c) => c.id === pickerCat);
+    if (activeCatObj && !unlockedCats.has(activeCatObj.id)) {
+      const reqEx = LICENSE_EXAMS.find((e) => e.id === activeCatObj.reqLicense);
+      const canTakeNow = reqEx && state.day >= reqEx.unlockDay;
+      lockBannerHtml = `<div style="grid-column:1/-1;background:#FFF4D6;border:2px solid #D88A1E;border-radius:10px;padding:7px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;font-weight:800;color:#7A4400;">
+        <span>🔒 ${canTakeNow ? `Phải thi đậu Giấy phép "${reqEx.title}" để mở khoá nhập nhóm ${activeCatObj.hz} ${activeCatObj.vi}!` : `Nhóm ${activeCatObj.hz} ${activeCatObj.vi} mở thi Giấy phép từ Ngày ${activeCatObj.unlockDay}.`}</span>
+        ${canTakeNow ? `<button type="button" class="btn btn-red btn-sm" id="btnGoLicFromPicker" style="padding:3px 10px;font-size:11px;flex-shrink:0;">Qua Văn phòng thi ▶</button>` : ''}
+      </div>`;
+    }
   }
 
   $('pickerGrid').innerHTML =
-    list.length === 0
+    lockBannerHtml +
+    (list.length === 0
       ? '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--muted);">Chưa có món cũ nào trong danh mục này.</div>'
       : list
           .map((item) => {
             const cat = CATEGORIES.find((c) => c.id === item.cat);
-            const locked = cat.unlockDay > state.day;
             const isOld = !!state.vocab[item.id];
+            const locked = !isOld && !unlockedCats.has(cat.id);
             const sel = pickerSelected.includes(item.id);
             const stock = state.inventory[item.id] || 0;
+            const lockLabel = cat.reqLicense
+              ? state.day >= cat.unlockDay
+                ? '🔒 Cần thi Giấy phép'
+                : `🔒 Giấy phép Ngày ${cat.unlockDay}`
+              : `Mở ngày ${cat.unlockDay}`;
             return `
               <button type="button" class="pick-card ${sel ? 'selected' : ''} ${locked ? 'locked' : ''}" data-pid="${item.id}" ${locked ? 'disabled' : ''}>
                 ${renderItemIcon(item.id, 32)}
@@ -973,13 +1016,21 @@ function renderPicker() {
                   <div style="font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                     ${isOld ? `<span class="zh" style="color:#1F835F;">${item.hz}</span> ` : '✨ '}${item.vi}
                   </div>
-                  <div style="font-size:10.5px;color:${stock === 0 && isOld ? '#D83232' : 'var(--muted)'};font-weight:${stock === 0 && isOld ? '800' : '600'};">
-                    ${locked ? `Mở ngày ${cat.unlockDay}` : isOld ? `¥${item.cost} · ${stock === 0 ? 'HẾT HÀNG!' : `tồn ${stock}`}` : `Từ mới · ¥${item.cost}`}
+                  <div style="font-size:10.5px;color:${locked ? '#B35300' : stock === 0 && isOld ? '#D83232' : 'var(--muted)'};font-weight:${locked || (stock === 0 && isOld) ? '800' : '600'};">
+                    ${locked ? lockLabel : isOld ? `¥${item.cost} · ${stock === 0 ? 'HẾT HÀNG!' : `tồn ${stock}`}` : `Từ mới · ¥${item.cost}`}
                   </div>
                 </div>
               </button>`;
           })
-          .join('');
+          .join(''));
+
+  const goLicBtn = $('btnGoLicFromPicker');
+  if (goLicBtn) {
+    goLicBtn.onclick = () => {
+      sound.play('click');
+      openLicence();
+    };
+  }
 
   $('pickerGrid')
     .querySelectorAll('[data-pid]')
@@ -2615,37 +2666,85 @@ function buildSentenceVariant(pattern, item, qty, priceOverride = null) {
 }
 
 function buildLicenseExamQuestions(ex) {
+  // 100% authentic original rule: ONLY test words the player has actually selected & learned in their shop!
   const learnedItems = Object.keys(state.vocab)
     .map((id) => ITEM_MAP[id])
     .filter(Boolean);
-  const catPool = ITEMS.filter((i) => ex.cats.includes(i.cat));
   const starterPool = DAY1_STARTER_IDS.map((id) => ITEM_MAP[id]).filter(Boolean);
 
-  // Authentic mix: prioritize items the player has learned + category exam items
-  const combinedMap = new Map();
-  shuffle(learnedItems).forEach((it) => combinedMap.set(it.id, it));
-  shuffle(catPool).forEach((it) => combinedMap.set(it.id, it));
-  starterPool.forEach((it) => combinedMap.set(it.id, it));
-  const pool = [...combinedMap.values()];
+  const poolMap = new Map();
+  shuffle(learnedItems).forEach((it) => poolMap.set(it.id, it));
+  // Safety fallback ONLY if player somehow has fewer than 4 learned words (so 4-choice options stay valid)
+  if (poolMap.size < 4) {
+    starterPool.forEach((it) => poolMap.set(it.id, it));
+  }
+  const pool = [...poolMap.values()];
 
-  // 10-question schedule matching original 4 formats:
-  // vi2zh (3), listen (2), zh2vi (3), zh_nopy price (2)
-  const schedule = [
-    { mode: 'vi2zh', pattern: 'want' },
-    { mode: 'listen', pattern: 'thisIs' },
-    { mode: 'zh2vi', pattern: 'want' },
-    { mode: 'zh_nopy', pattern: 'price' },
-    { mode: 'vi2zh', pattern: 'wantBuy' },
-    { mode: 'zh2vi', pattern: 'hasQ' },
-    { mode: 'listen', pattern: 'want' },
-    { mode: 'zh_nopy', pattern: 'price' },
-    { mode: 'vi2zh', pattern: 'pleaseGive' },
-    { mode: 'zh2vi', pattern: 'boss' },
-  ];
+  // Progressive difficulty schedules — strictly ordered Easy -> Medium -> Hard -> Hardest (Q1 -> Q10)
+  // AND scaling smoothly across license tiers (Day 3 -> Day 4-5 -> Day 6-7 -> Day 8 Master)!
+  const tierIdx = Math.max(0, LICENSE_EXAMS.findIndex((e) => e.id === ex.id));
+  let schedule;
+  if (tierIdx === 0) {
+    // Ngày 3 (Cấp 1 · Nhẹ nhàng): 5 Trung+Pinyin -> 2 Việt→Trung -> 2 Chỉ nghe -> 1 Ẩn Pinyin giá tiền
+    schedule = [
+      { mode: 'zh2vi', pattern: 'thisIs', qty: 1, diff: 'Dễ' },
+      { mode: 'zh2vi', pattern: 'want', qty: 1, diff: 'Dễ' },
+      { mode: 'zh2vi', pattern: 'hasQ', qty: 1, diff: 'Dễ' },
+      { mode: 'zh2vi', pattern: 'want', qty: 2, diff: 'Dễ' },
+      { mode: 'zh2vi', pattern: 'wantBuy', qty: 1, diff: 'Trung bình' },
+      { mode: 'vi2zh', pattern: 'want', qty: 1, diff: 'Trung bình' },
+      { mode: 'vi2zh', pattern: 'want', qty: 2, diff: 'Trung bình' },
+      { mode: 'listen', pattern: 'thisIs', qty: 1, diff: 'Khá' },
+      { mode: 'listen', pattern: 'want', qty: 2, diff: 'Khá' },
+      { mode: 'zh_nopy', pattern: 'price', qty: 1, diff: 'Khó' },
+    ];
+  } else if (tierIdx <= 2) {
+    // Ngày 4–5 (Cấp 2–3 · Cân bằng): 3 Trung+Pinyin -> 3 Việt→Trung -> 2 Chỉ nghe -> 2 Ẩn Pinyin giá tiền
+    schedule = [
+      { mode: 'zh2vi', pattern: 'thisIs', qty: 1, diff: 'Dễ' },
+      { mode: 'zh2vi', pattern: 'wantBuy', qty: 2, diff: 'Dễ' },
+      { mode: 'zh2vi', pattern: 'hasQ', qty: 1, diff: 'Dễ' },
+      { mode: 'vi2zh', pattern: 'want', qty: 1, diff: 'Trung bình' },
+      { mode: 'vi2zh', pattern: 'wantBuy', qty: 2, diff: 'Trung bình' },
+      { mode: 'vi2zh', pattern: 'boss', qty: 2, diff: 'Trung bình' },
+      { mode: 'listen', pattern: 'want', qty: 1, diff: 'Khá' },
+      { mode: 'listen', pattern: 'buy', qty: 2, diff: 'Khá' },
+      { mode: 'zh_nopy', pattern: 'price', qty: 1, diff: 'Khó' },
+      { mode: 'zh_nopy', pattern: 'price', qty: 2, diff: 'Khó' },
+    ];
+  } else if (tierIdx <= 4) {
+    // Ngày 6–7 (Cấp 4–5 · Nâng cao): 2 Trung+Pinyin -> 3 Việt→Trung -> 2 Chỉ nghe -> 3 Ẩn Pinyin
+    schedule = [
+      { mode: 'zh2vi', pattern: 'wantBuy', qty: 2, diff: 'Dễ' },
+      { mode: 'zh2vi', pattern: 'pleaseGive', qty: 2, diff: 'Dễ' },
+      { mode: 'vi2zh', pattern: 'want', qty: 2, diff: 'Trung bình' },
+      { mode: 'vi2zh', pattern: 'boss', qty: 1, diff: 'Trung bình' },
+      { mode: 'vi2zh', pattern: 'pleaseGive', qty: 2, diff: 'Trung bình' },
+      { mode: 'listen', pattern: 'hasQ', qty: 1, diff: 'Khá' },
+      { mode: 'listen', pattern: 'wantBuy', qty: 2, diff: 'Khá' },
+      { mode: 'zh_nopy', pattern: 'pleaseGive', qty: 2, diff: 'Khó' },
+      { mode: 'zh_nopy', pattern: 'price', qty: 1, diff: 'Khó' },
+      { mode: 'zh_nopy', pattern: 'price', qty: 2, diff: 'Khó' },
+    ];
+  } else {
+    // Ngày 8+ (Tổng hợp HSK 3–4 · Thử thách cao nhất): 1 Trung+Pinyin -> 3 Việt→Trung -> 3 Chỉ nghe -> 3 Ẩn Pinyin
+    schedule = [
+      { mode: 'zh2vi', pattern: 'pleaseGive', qty: 2, diff: 'Dễ' },
+      { mode: 'vi2zh', pattern: 'wantBuy', qty: 2, diff: 'Trung bình' },
+      { mode: 'vi2zh', pattern: 'boss', qty: 2, diff: 'Trung bình' },
+      { mode: 'vi2zh', pattern: 'pleaseGive', qty: 1, diff: 'Trung bình' },
+      { mode: 'listen', pattern: 'want', qty: 2, diff: 'Khá' },
+      { mode: 'listen', pattern: 'boss', qty: 1, diff: 'Khá' },
+      { mode: 'listen', pattern: 'pleaseGive', qty: 2, diff: 'Khá' },
+      { mode: 'zh_nopy', pattern: 'boss', qty: 2, diff: 'Khó' },
+      { mode: 'zh_nopy', pattern: 'price', qty: 2, diff: 'Khó' },
+      { mode: 'zh_nopy', pattern: 'price', qty: 2, diff: 'Khó' },
+    ];
+  }
 
   return schedule.map((spec, idx) => {
     const item = pool[idx % pool.length];
-    const qty = Math.random() < 0.5 ? 1 : 2;
+    const qty = spec.qty || (Math.random() < 0.5 ? 1 : 2);
     const otherQty = qty === 1 ? 2 : 1;
     const correct = buildSentenceVariant(spec.pattern, item, qty);
     const others = shuffle(pool.filter((x) => x.id !== item.id));
@@ -2666,12 +2765,12 @@ function buildLicenseExamQuestions(ex) {
       // Distractor 2: same item & qty, nearby wrong price
       const altPrice = Math.max(2, correct.total + (Math.random() < 0.5 ? 2 : -2) || 4);
       pushCandidate(buildSentenceVariant('price', item, qty, altPrice === correct.total ? correct.total + 3 : altPrice));
-      // Distractor 3+: different items
+      // Distractor 3+: different learned items
       for (const o of others) pushCandidate(buildSentenceVariant('price', o, qty));
     } else if (correct.hasQty) {
       // Distractor 1: same item, opposite qty (tests 一 vs 两!)
       pushCandidate(buildSentenceVariant(spec.pattern, item, otherQty));
-      // Distractors 2-3: different items with authentic measure words
+      // Distractors 2-3: different learned items with authentic measure words
       for (const o of others) pushCandidate(buildSentenceVariant(spec.pattern, o, qty));
     } else {
       for (const o of others) pushCandidate(buildSentenceVariant(spec.pattern, o, 1));
@@ -2680,6 +2779,7 @@ function buildLicenseExamQuestions(ex) {
     return {
       mode: spec.mode,
       pattern: spec.pattern,
+      diff: spec.diff || 'Trung bình',
       item,
       correct,
       options: shuffle(optList),
@@ -2731,7 +2831,7 @@ function renderExamQuestion() {
       state.rep += es.exam.rewardRep;
       sound.play('fanfare');
       showToast(
-        `🎉 Chúc mừng! Đúng ${es.score}/10 câu · Cấp phép "${es.exam.title}" (+${es.exam.rewardRep} Uy tín${es.exam.rewardMoney > 0 ? ` & +¥${es.exam.rewardMoney}` : ''})!`
+        `🎉 Chúc mừng! Đúng ${es.score}/10 câu · Cấp phép "${es.exam.title}" (+${es.exam.rewardRep} Uy tín)! Ra Chợ sỉ nhập hàng mới ngay!`
       );
       persistState();
       updateHud();
@@ -2747,7 +2847,7 @@ function renderExamQuestion() {
   const q = es.questions[es.idx];
   es.locked = false;
 
-  $('examProgress').textContent = `Câu ${es.idx + 1}/10 · cần đúng 7 câu`;
+  $('examProgress').textContent = `Câu ${es.idx + 1}/10 (${q.diff || 'Dễ'}) · cần đúng 7 câu`;
   $('examScore').textContent = `Đúng ${es.score}`;
   $('examBarFill').style.width = `${Math.round((es.idx / 10) * 100)}%`;
 

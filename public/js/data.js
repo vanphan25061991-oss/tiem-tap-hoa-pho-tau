@@ -1,14 +1,14 @@
 // Tiệm Tạp Hoá Phố Tàu — 160 HSK 1–4 Vocabulary Items, Pets, Robots, Licenses & Chinese Number Engine
 
 export const CATEGORIES = [
-  { id: 'fruit', hz: '水果', vi: 'Trái cây', icon: 'apple', unlockDay: 1 },
-  { id: 'drink', hz: '饮料', vi: 'Đồ uống', icon: 'water', unlockDay: 1 },
-  { id: 'veg', hz: '蔬菜', vi: 'Rau củ', icon: 'tomato', unlockDay: 2 },
-  { id: 'snack', hz: '零食', vi: 'Ăn vặt', icon: 'bread', unlockDay: 2 },
-  { id: 'spice', hz: '调料', vi: 'Gia vị', icon: 'soysauce', unlockDay: 3 },
-  { id: 'dry', hz: '干货', vi: 'Đồ khô', icon: 'rice', unlockDay: 4 },
-  { id: 'daily', hz: '日用品', vi: 'Đồ dùng', icon: 'umbrella', unlockDay: 5 },
-  { id: 'stat', hz: '文具', vi: 'VPP', icon: 'pen', unlockDay: 6 },
+  { id: 'fruit', hz: '水果', vi: 'Trái cây', icon: 'apple', unlockDay: 1, reqLicense: null },
+  { id: 'drink', hz: '饮料', vi: 'Đồ uống', icon: 'water', unlockDay: 1, reqLicense: null },
+  { id: 'veg', hz: '蔬菜', vi: 'Rau củ', icon: 'tomato', unlockDay: 3, reqLicense: 'lic1' },
+  { id: 'snack', hz: '零食', vi: 'Ăn vặt', icon: 'bread', unlockDay: 4, reqLicense: 'lic2' },
+  { id: 'spice', hz: '调料', vi: 'Gia vị', icon: 'soysauce', unlockDay: 5, reqLicense: 'lic3' },
+  { id: 'dry', hz: '干货', vi: 'Đồ khô', icon: 'rice', unlockDay: 6, reqLicense: 'lic4' },
+  { id: 'daily', hz: '日用品', vi: 'Đồ dùng', icon: 'umbrella', unlockDay: 7, reqLicense: 'lic5' },
+  { id: 'stat', hz: '文具', vi: 'VPP', icon: 'pen', unlockDay: 7, reqLicense: 'lic5' },
 ];
 
 export const ITEMS = [
