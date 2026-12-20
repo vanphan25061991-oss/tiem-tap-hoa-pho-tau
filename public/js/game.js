@@ -18,7 +18,7 @@ import {
   generatePriceOptions,
   priceToChinese,
   qtyToChinese,
-} from './data.js?v=13';
+} from './data.js?v=15';
 import { renderAvatar, renderCat, renderCustomer, renderItemIcon, renderVendor } from './svg.js';
 import { sound } from './audio.js?v=13';
 import { api } from './api.js';
@@ -1542,6 +1542,7 @@ function openShop() {
     thiefLostItems: 0,
     thiefLostCost: 0,
     thievesCaughtByGuard: 0,
+    thiefCount: 0,
     askedCounts: {},
     minute: 9 * 60,
     slots: [null, null, null], // 3 concurrent customers
@@ -1667,9 +1668,13 @@ function buildCustomerOrder(excludeCustIds = []) {
   const todaySet = new Set(state.todayWords || []);
   const oldStocked = stocked.filter((id) => !todaySet.has(id));
   const todayStocked = stocked.filter((id) => todaySet.has(id));
+  const outOfStockLearned = learned.filter((id) => (state.inventory[id] || 0) <= 0);
 
   let itemId;
-  if (stocked.length > 0 && (Math.random() < 0.88 || learned.length === 0)) {
+  // Authentic out-of-stock trigger (~22% when any learned item is at 0 stock) so players practice 没有了 (+5 Uy tín)!
+  if (outOfStockLearned.length > 0 && Math.random() < 0.22) {
+    itemId = pickWeighted(outOfStockLearned);
+  } else if (stocked.length > 0) {
     if (oldStocked.length > 0 && todayStocked.length > 0) {
       // 55% old words (spaced-repetition review!) + 45% today's newly learned words
       itemId = Math.random() < 0.55 ? pickWeighted(oldStocked) : pickWeighted(todayStocked);
@@ -1688,11 +1693,15 @@ function buildCustomerOrder(excludeCustIds = []) {
 
   const item = ITEM_MAP[itemId];
   const stock = state.inventory[itemId] || 0;
-  // Progressive quantities matching original pacing: Day 1 = 1, Day 2 = 1-2, Day 3+ = 1-3 (capped by stock)
+  // Progressive quantities matching original pacing: Day 1 = 1, Day 2 = 1-2, Day 3+ = 1-3.
+  // If all learned items are stocked but one item only has 1 left on Day 2+, occasionally ask for 2 so 没有了 can still appear naturally!
   let maxQty = 1;
   if (state.day === 2) maxQty = Math.min(2, Math.max(1, stock));
   else if (state.day >= 3) maxQty = Math.min(3, Math.max(1, stock));
-  const qty = maxQty === 1 ? 1 : 1 + Math.floor(Math.random() * maxQty);
+  let qty = maxQty === 1 ? 1 : 1 + Math.floor(Math.random() * maxQty);
+  if (state.day >= 2 && stock === 1 && outOfStockLearned.length === 0 && Math.random() < 0.14) {
+    qty = 2;
+  }
   const eligibleTpls = ORDER_TEMPLATES.filter((t) => (t.minDay || 1) <= state.day);
   const tpl = eligibleTpls[Math.floor(Math.random() * eligibleTpls.length)] || ORDER_TEMPLATES[0];
   const qz = qtyToChinese(qty, item.mw);
@@ -1850,10 +1859,13 @@ function advanceAfterCustomer(slotIdx, boughtItem) {
     return;
   }
 
-  // Thief Event around customer 3-5: if Anh Hổ (保安) is hired, he catches the thief automatically!
-  if (!shopSession.thiefSpawned && shopSession.served >= 2 && Math.random() < 0.32) {
+  // Thief Event: up to 1 thief on Days 1-3 (75% chance after customer 2), up to 2 thieves on Day 4+ (around customer 3 & 10+)
+  const maxThievesToday = state.day >= 4 ? 2 : 1;
+  const thiefThreshold = shopSession.thiefCount === 0 ? 2 : 9;
+  const thiefChance = shopSession.thiefCount === 0 ? 0.65 : 0.45;
+  if (shopSession.thiefCount < maxThievesToday && shopSession.served >= thiefThreshold && Math.random() < thiefChance) {
+    shopSession.thiefCount++;
     if (state.guardHired) {
-      shopSession.thiefSpawned = true;
       shopSession.thievesCaughtByGuard++;
       shopSession.repGain += 10;
       state.rep += 10;
@@ -1861,7 +1873,7 @@ function advanceAfterCustomer(slotIdx, boughtItem) {
       updateHud();
       showToast('💪 保安 虎哥 (Anh Hổ) vừa tóm gọn 1 tên trộm trước cửa! +10 uy tín!');
     } else {
-      setTimeout(() => triggerThiefEvent(slotIdx), 600);
+      setTimeout(() => triggerThiefEvent(slotIdx), 550);
       return;
     }
   }
@@ -1888,20 +1900,24 @@ function triggerThiefEvent(refillSlotIdx = 0) {
   sound.prefetch('站住！');
   sound.play('thief');
 
-  // Spawn real Thief actor sneaking on the shop floor!
+  // Spawn real Thief actor sneaking on the shop floor — directly clickable to catch too!
   const thiefActor = document.createElement('div');
   thiefActor.className = 'cust-actor walking';
   thiefActor.style.left = '-48px';
   thiefActor.style.zIndex = '20';
+  thiefActor.style.cursor = 'pointer';
+  thiefActor.title = 'Bấm để hô 站住！ bắt trộm!';
   thiefActor.innerHTML = `
-    <div class="cust-nameplate zh" style="background:#D83232;color:#FFF;">🚨 小偷</div>
+    <div class="cust-nameplate zh" style="background:#D83232;color:#FFF;">🚨 小偷 · Bấm bắt!</div>
     <div class="cust-sprite">${renderCustomer(null, { size: 68, thief: true })}</div>`;
   $('shopCustomers').appendChild(thiefActor);
   thiefActor.style.transitionDuration = '950ms';
   void thiefActor.offsetWidth;
   thiefActor.style.left = `${SHOP_SLOT_ZONES[refillSlotIdx].stopX}px`;
 
+  let thiefResolved = false;
   const fleeThief = () => {
+    thiefActor.style.pointerEvents = 'none';
     thiefActor.classList.add('leaving', 'walking');
     thiefActor.style.transitionDuration = '650ms';
     thiefActor.style.left = '-64px';
@@ -1924,6 +1940,8 @@ function triggerThiefEvent(refillSlotIdx = 0) {
 
   clearTimeout(thiefTimeout);
   thiefTimeout = setTimeout(() => {
+    if (thiefResolved) return;
+    thiefResolved = true;
     $('thiefAlert').classList.add('hidden');
     const stocked = Object.keys(state.inventory).filter((id) => state.inventory[id] > 0);
     let lostCost = 10;
@@ -1943,7 +1961,9 @@ function triggerThiefEvent(refillSlotIdx = 0) {
     resumeShop();
   }, totalMs);
 
-  $('btnCatchThief').onclick = () => {
+  const catchThiefNow = () => {
+    if (thiefResolved) return;
+    thiefResolved = true;
     clearTimeout(thiefTimeout);
     $('thiefAlert').classList.add('hidden');
     sound.play('correct');
@@ -1954,6 +1974,9 @@ function triggerThiefEvent(refillSlotIdx = 0) {
     showToast('站住！Bắt gọn kẻ trộm! +15 Uy tín!');
     resumeShop();
   };
+
+  $('btnCatchThief').onclick = catchThiefNow;
+  thiefActor.onclick = catchThiefNow;
 }
 
 function updateCounterReadyUI() {
@@ -2129,9 +2152,10 @@ function openCheckoutMiniGame(ord) {
     finished = true;
     clearInterval(checkoutTimer);
 
-    let tip = !shopSession.hintUsed && fastBonus ? 3 + Math.floor(Math.random() * 4) : 0;
-    const regularBonus = ord.cust.regular && !shopSession.hintUsed ? 4 : 0;
-    if (tip > 0 && hasPetBuff('tipBoost')) tip = Math.ceil(tip * 1.25);
+    // Balanced original-style tips: ¥1-2 base + ¥2 regular bonus (+¥1 pet tip boost)
+    let tip = !shopSession.hintUsed && fastBonus ? 1 + Math.floor(Math.random() * 2) : 0;
+    const regularBonus = ord.cust.regular && !shopSession.hintUsed ? 2 : 0;
+    if (tip > 0 && hasPetBuff('tipBoost')) tip += 1;
     const totalTip = tip + regularBonus;
     const rev = exactTotal;
     const robotBonus = hasRobotBuff('vipTraffic') ? Math.ceil(exactTotal * 0.25) : 0;
@@ -2239,13 +2263,24 @@ function handleOutOfStock() {
 }
 
 function finishShopDay() {
-  if (!shopSession) return;
+  if (!shopSession || shopSession.closed) return;
   shopSession.closed = true;
   if (shopSession.browseInterval) clearInterval(shopSession.browseInterval);
   if (shopSession.thiefBarTimer) clearInterval(shopSession.thiefBarTimer);
   (shopSession.timers || []).forEach((t) => clearTimeout(t));
   clearInterval(checkoutTimer);
   clearTimeout(thiefTimeout);
+
+  // Authentic Stage 2+ daily upkeep matching original Ledger (宠物粮 -¥5/pet, 保安 虎哥 -¥8/day)
+  const petCost = (state.pets || []).length * 5;
+  const guardCost = state.guardHired ? 8 : 0;
+  shopSession.petCost = petCost;
+  shopSession.guardCost = guardCost;
+  if (petCost + guardCost > 0) {
+    state.money = Math.max(0, state.money - (petCost + guardCost));
+    updateHud();
+  }
+
   persistState();
   openLedger();
 }
@@ -2253,8 +2288,8 @@ function finishShopDay() {
 // ---------- Screen 6: End-of-Day Ledger ----------
 function openLedger() {
   showScreen('scrLedger');
-  const s = shopSession || { revenue: 0, tips: 0, cogs: 0, lost: 0, repGain: 0, served: 0, quota: 10 };
-  const profit = s.revenue + s.tips - s.cogs;
+  const s = shopSession || { revenue: 0, tips: 0, cogs: 0, lost: 0, repGain: 0, served: 0, quota: 10, petCost: 0, guardCost: 0 };
+  const profit = s.revenue + s.tips - s.cogs - (s.petCost || 0) - (s.guardCost || 0);
 
   $('ledgerDayLabel').textContent = `Sổ cuối ngày · 第${state.day}天`;
   $('lgRev').textContent = `+¥${s.revenue}`;
@@ -2262,6 +2297,16 @@ function openLedger() {
   $('lgRegular').textContent = `${s.regularServed || 0}/${s.regularSeen || 0} · tip +¥${s.regularTips || 0}`;
   $('lgCost').textContent = `-¥${s.cogs}`;
   $('lgLost').textContent = `${s.lost} khách`;
+  const petRow = $('lgPetRow');
+  if (petRow) {
+    petRow.classList.toggle('hidden', !(s.petCost > 0));
+    if (s.petCost > 0) $('lgPet').textContent = `-¥${s.petCost}`;
+  }
+  const guardRow = $('lgGuardRow');
+  if (guardRow) {
+    guardRow.classList.toggle('hidden', !(s.guardCost > 0));
+    if (s.guardCost > 0) $('lgGuard').textContent = `-¥${s.guardCost}`;
+  }
   const thiefRow = $('lgThiefRow');
   if (thiefRow) {
     if ((s.thiefLostItems || 0) > 0) {
@@ -2682,10 +2727,12 @@ function renderExamQuestion() {
     const passed = es.score >= 7;
     if (passed) {
       state.licenses[es.exam.id] = { ...(state.licenses[es.exam.id] || {}), paid: true, passed: true, score: es.score };
-      state.money += es.exam.rewardMoney;
+      if (es.exam.rewardMoney > 0) state.money += es.exam.rewardMoney;
       state.rep += es.exam.rewardRep;
       sound.play('fanfare');
-      showToast(`🎉 Chúc mừng! Đúng ${es.score}/10 câu · Cấp phép "${es.exam.title}" (+${es.exam.rewardRep} Uy tín & +¥${es.exam.rewardMoney})!`);
+      showToast(
+        `🎉 Chúc mừng! Đúng ${es.score}/10 câu · Cấp phép "${es.exam.title}" (+${es.exam.rewardRep} Uy tín${es.exam.rewardMoney > 0 ? ` & +¥${es.exam.rewardMoney}` : ''})!`
+      );
       persistState();
       updateHud();
     } else {

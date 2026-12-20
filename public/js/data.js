@@ -267,12 +267,12 @@ export const ORDER_TEMPLATES = [
 ];
 
 export const LICENSE_EXAMS = [
-  { id: 'lic1', title: 'Trái cây & rau', unlockDay: 3, fee: 20, cats: ['fruit', 'veg'], rewardMoney: 60, rewardRep: 20 },
-  { id: 'lic2', title: 'Rau, đồ uống & ăn vặt', unlockDay: 4, fee: 20, cats: ['veg', 'drink', 'snack'], rewardMoney: 80, rewardRep: 20 },
-  { id: 'lic3', title: 'Ăn vặt & gia vị', unlockDay: 5, fee: 30, cats: ['snack', 'spice'], rewardMoney: 100, rewardRep: 20 },
-  { id: 'lic4', title: 'Gia vị & đồ khô', unlockDay: 6, fee: 30, cats: ['spice', 'dry'], rewardMoney: 120, rewardRep: 20 },
-  { id: 'lic5', title: 'Đồ dùng & VPP', unlockDay: 7, fee: 30, cats: ['daily', 'stat'], rewardMoney: 150, rewardRep: 20 },
-  { id: 'lic6', title: 'Tổng hợp Phố Tàu (HSK 3–4)', unlockDay: 8, fee: 30, cats: ['fruit', 'drink', 'veg', 'snack', 'spice', 'dry', 'daily', 'stat'], rewardMoney: 300, rewardRep: 50 },
+  { id: 'lic1', title: 'Trái cây & rau', unlockDay: 3, fee: 20, cats: ['fruit', 'veg'], rewardMoney: 0, rewardRep: 20 },
+  { id: 'lic2', title: 'Rau, đồ uống & ăn vặt', unlockDay: 4, fee: 20, cats: ['veg', 'drink', 'snack'], rewardMoney: 0, rewardRep: 20 },
+  { id: 'lic3', title: 'Ăn vặt & gia vị', unlockDay: 5, fee: 30, cats: ['snack', 'spice'], rewardMoney: 0, rewardRep: 20 },
+  { id: 'lic4', title: 'Gia vị & đồ khô', unlockDay: 6, fee: 30, cats: ['spice', 'dry'], rewardMoney: 0, rewardRep: 20 },
+  { id: 'lic5', title: 'Đồ dùng & VPP', unlockDay: 7, fee: 30, cats: ['daily', 'stat'], rewardMoney: 0, rewardRep: 20 },
+  { id: 'lic6', title: 'Tổng hợp Phố Tàu (HSK 3–4)', unlockDay: 8, fee: 30, cats: ['fruit', 'drink', 'veg', 'snack', 'spice', 'dry', 'daily', 'stat'], rewardMoney: 0, rewardRep: 50 },
 ];
 
 // ---------- Stage 2: Pet Shop (宠物店) ----------
@@ -309,10 +309,10 @@ export const ROBOT_TRAINING_SENTENCES = [
 ];
 
 export const SCRATCH_PRIZES = [
-  { id: 'coin40', title: 'Lì xì Nguyên Bảo +¥40', desc: 'Tiền vốn nhập hàng sáng mai!', money: 40, rep: 0 },
-  { id: 'coin60', title: 'Đại phát tài +¥60', desc: 'Mèo Thần Tài vẫy trúng lộc lớn!', money: 60, rep: 10 },
-  { id: 'rep35', title: 'Khách khen nức nở +35 Uy tín', desc: 'Cả Phố Tàu đều biết tiệm bạn!', money: 20, rep: 35 },
-  { id: 'combo', title: 'Túi phúc song hỷ +¥50 & +25 Uy tín', desc: 'Vừa có tiền vừa tăng độ nổi tiếng!', money: 50, rep: 25 },
+  { id: 'coin15', title: 'Lì xì Nguyên Bảo +¥15', desc: 'Lộc nhỏ lấy hên sáng mai!', money: 15, rep: 5 },
+  { id: 'coin25', title: 'Đại phát tài +¥25', desc: 'Mèo Thần Tài vẫy trúng lộc may mắn!', money: 25, rep: 8 },
+  { id: 'rep25', title: 'Khách khen nức nở +25 Uy tín', desc: 'Cả Phố Tàu đều biết tiệm bạn!', money: 10, rep: 25 },
+  { id: 'combo', title: 'Túi phúc song hỷ +¥18 & +15 Uy tín', desc: 'Vừa có chút vốn vừa tăng uy tín!', money: 18, rep: 15 },
 ];
 
 export const STAGES = [
