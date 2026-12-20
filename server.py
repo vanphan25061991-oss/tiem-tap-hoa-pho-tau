@@ -16,6 +16,7 @@ import secrets
 import smtplib
 import sqlite3
 import subprocess
+import threading
 import time
 from email.message import EmailMessage
 from pathlib import Path
@@ -33,6 +34,18 @@ PUBLIC_DIR = BASE_DIR / "public"
 DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR / "data")))
 TTS_CACHE_DIR = DATA_DIR / "tts_cache"
 DB_PATH = DATA_DIR / "game.db"
+TTS_LOCKS_GUARD = threading.Lock()
+TTS_KEY_LOCKS: dict[str, threading.Lock] = {}
+TTS_CONCURRENCY = threading.Semaphore(3)
+
+
+def get_tts_lock(key: str) -> threading.Lock:
+    with TTS_LOCKS_GUARD:
+        lock = TTS_KEY_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            TTS_KEY_LOCKS[key] = lock
+        return lock
 
 PORT = int(os.environ.get("PORT", "8765"))
 HOST = os.environ.get("HOST", "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1")
@@ -555,58 +568,79 @@ class GameHandler(http.server.BaseHTTPRequestHandler):
             key = hashlib.sha256(f"tingting:{rate_wpm}:{text}".encode("utf-8")).hexdigest()[:24]
             audio_path = TTS_CACHE_DIR / f"{key}.wav"
             mime = "audio/wav"
-            if not audio_path.is_file() or audio_path.stat().st_size < 5000:
-                try:
-                    subprocess.run(
-                        [
-                            "/usr/bin/say",
-                            "-v",
-                            "Tingting",
-                            "-r",
-                            str(rate_wpm),
-                            "-o",
-                            str(audio_path),
-                            "--file-format=WAVE",
-                            "--data-format=LEI16@22050",
-                            text,
-                        ],
-                        check=True,
-                        timeout=6,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                except Exception:
-                    return self.send_json(503, {"error": "TTS backend unavailable"})
+            min_bytes = 2000
         else:
             key = hashlib.sha256(f"xiaoxiao:{rate_str}:{text}".encode("utf-8")).hexdigest()[:24]
             audio_path = TTS_CACHE_DIR / f"{key}.mp3"
             mime = "audio/mpeg"
-            if not audio_path.is_file() or audio_path.stat().st_size < 1500:
-                try:
-                    subprocess.run(
-                        [
-                            "edge-tts",
-                            "--voice",
-                            "zh-CN-XiaoxiaoNeural",
-                            f"--rate={rate_str}",
-                            "--text",
-                            text,
-                            "--write-media",
-                            str(audio_path),
-                        ],
-                        check=True,
-                        timeout=10,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                except Exception:
-                    return self.send_json(503, {"error": "TTS backend unavailable"})
+            min_bytes = 256  # Single-character words (水/茶/笔/梨) can be ~800-1400 bytes in 48kbps MP3!
 
-        if not audio_path.is_file() or audio_path.stat().st_size < 1500:
-            try:
-                audio_path.unlink(missing_ok=True)
-            except Exception:
-                pass
+        # Serialize synthesis per unique key and write atomically via temp file so concurrent
+        # prefetch() + speak() requests NEVER overwrite or read half-written audio files.
+        key_lock = get_tts_lock(key)
+        with key_lock:
+            if not audio_path.is_file() or audio_path.stat().st_size < min_bytes:
+                tmp_path = TTS_CACHE_DIR / f"{key}.{threading.get_ident()}.{secrets.token_hex(3)}.tmp"
+                synth_ok = False
+                max_attempts = 1 if has_mac_say else 2
+                with TTS_CONCURRENCY:
+                    for attempt in range(max_attempts):
+                        try:
+                            if has_mac_say:
+                                subprocess.run(
+                                    [
+                                        "/usr/bin/say",
+                                        "-v",
+                                        "Tingting",
+                                        "-r",
+                                        str(rate_wpm),
+                                        "-o",
+                                        str(tmp_path),
+                                        "--file-format=WAVE",
+                                        "--data-format=LEI16@22050",
+                                        text,
+                                    ],
+                                    check=True,
+                                    timeout=8,
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                )
+                            else:
+                                subprocess.run(
+                                    [
+                                        "edge-tts",
+                                        "--voice",
+                                        "zh-CN-XiaoxiaoNeural",
+                                        f"--rate={rate_str}",
+                                        "--text",
+                                        text,
+                                        "--write-media",
+                                        str(tmp_path),
+                                    ],
+                                    check=True,
+                                    timeout=12,
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                )
+                            if tmp_path.is_file() and tmp_path.stat().st_size >= min_bytes:
+                                os.replace(tmp_path, audio_path)
+                                synth_ok = True
+                                break
+                        except Exception:
+                            pass
+                        finally:
+                            try:
+                                if tmp_path.exists():
+                                    tmp_path.unlink(missing_ok=True)
+                            except Exception:
+                                pass
+                        if attempt + 1 < max_attempts:
+                            time.sleep(0.25)
+
+                if not synth_ok and (not audio_path.is_file() or audio_path.stat().st_size < min_bytes):
+                    return self.send_json(503, {"error": "TTS backend temporarily unavailable"})
+
+        if not audio_path.is_file() or audio_path.stat().st_size < min_bytes:
             return self.send_json(503, {"error": "TTS output empty"})
 
         data = audio_path.read_bytes()
