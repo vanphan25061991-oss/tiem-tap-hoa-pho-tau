@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800;900&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=12" />
+  <link rel="stylesheet" href="/css/style.css?v=13" />
 </head>
 <body>
   <canvas id="snowCanvas"></canvas>
@@ -295,13 +295,13 @@
         <!-- Checkout Number-Reading Mini-Game -->
         <div class="checkout-overlay hidden" id="checkoutOverlay">
           <div class="panel checkout-card">
-            <div class="ribbon"><span class="brush">收银台</span> <span>Đọc giá</span></div>
+            <div class="ribbon" id="checkoutRibbon"><span class="brush">收银台</span> <span>Đọc giá</span></div>
             <div class="checkout-top">
               <div class="price-lcd" id="checkoutPrice">¥16</div>
               <div style="flex:1;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                  <strong style="font-size:15px;">Khách hỏi <span class="zh">多少钱？</span></strong>
-                  <button type="button" class="speak-btn" id="btnCheckoutSpeak" title="Nghe lại câu hỏi giá">🔊</button>
+                  <strong style="font-size:15px;" id="checkoutPromptTitle">Khách hỏi <span class="zh">多少钱？</span></strong>
+                  <button type="button" class="speak-btn" id="btnCheckoutSpeak" title="Nghe lại">🔊</button>
                 </div>
                 <div id="checkoutBreakdown" style="font-size:12px;font-weight:800;color:#1F835F;margin-top:2px;">2 × 苹果 (¥6) = ¥12</div>
                 <div id="checkoutHearts" style="font-size:11px;color:var(--muted);margin-top:1px;">Chọn đúng cách đọc tiếng Trung (sai 2 lần khách bỏ đi · ❤️❤️)</div>
@@ -678,7 +678,7 @@
     <span style="font-size:13px;opacity:0.8;">Tiệm Tạp Hoá Phố Tàu hiển thị đẹp nhất ở chế độ nằm ngang.</span>
   </div>
 
-  <script type="module" src="/js/game.js?v=12"></script>
+  <script type="module" src="/js/game.js?v=13"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
