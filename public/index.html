@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800;900&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=11" />
+  <link rel="stylesheet" href="/css/style.css?v=12" />
 </head>
 <body>
   <canvas id="snowCanvas"></canvas>
@@ -177,14 +177,15 @@
 
         <!-- Shopping Picker Modal (Day 2+) -->
         <div class="panel picker-modal hidden" id="marketPicker">
-          <div class="ribbon"><span class="brush">购物单</span> <span>Chọn món đi chợ (tối đa 3 từ mới + nhập bù hàng cũ)</span></div>
+          <div class="ribbon"><span class="brush">购物单</span> <span>Chọn món đi chợ (tối đa 3 từ mới + nhập bù tới 50 hàng cũ)</span></div>
           <div class="cat-pills" id="pickerCats"></div>
           <div class="picker-grid" id="pickerGrid"></div>
-          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;border-top:2px dashed #E8CFA5;">
-            <span id="pickerCount" style="font-size:13px;font-weight:800;">Đã chọn: 0/8</span>
-            <div style="display:flex;gap:8px;">
-              <button type="button" class="btn btn-paper btn-sm" id="btnMarketBackStreet">← Quay lại phố</button>
-              <button type="button" class="btn btn-paper btn-sm" id="btnPickerSuggest">✨ Gợi ý giúp tôi</button>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding-top:8px;border-top:2px dashed #E8CFA5;">
+            <span id="pickerCount" style="font-size:12.5px;font-weight:800;">Từ mới: 0/3 · Hàng cũ: 0/50</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+              <button type="button" class="btn btn-paper btn-sm" id="btnMarketBackStreet">← Phố</button>
+              <button type="button" class="btn btn-paper btn-sm" id="btnPickerAllOld" title="Chọn nhanh mọi món cũ sắp hết hàng (tồn ≤ 2)">📦 Chọn hàng sắp hết</button>
+              <button type="button" class="btn btn-paper btn-sm" id="btnPickerSuggest">✨ Gợi ý</button>
               <button type="button" class="btn btn-mint btn-sm" id="btnPickerGo">Đi chợ →</button>
             </div>
           </div>
@@ -677,7 +678,7 @@
     <span style="font-size:13px;opacity:0.8;">Tiệm Tạp Hoá Phố Tàu hiển thị đẹp nhất ở chế độ nằm ngang.</span>
   </div>
 
-  <script type="module" src="/js/game.js?v=11"></script>
+  <script type="module" src="/js/game.js?v=12"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
